@@ -28,7 +28,7 @@ cp "$here/mac/icon.icns" "$app/Contents/Resources/"
 cp -R "$here/fonts" "$app/Contents/Resources/"
 # The licenses of what is built into the app ask to be handed on with it.
 mkdir -p "$app/Contents/Resources/licenses"
-cp "$here/THIRD_PARTY.txt" "$app/Contents/Resources/licenses/"
+cp "$here/LICENSE" "$here/THIRD_PARTY.txt" "$app/Contents/Resources/licenses/"
 cp "$tools/.blood/default/LICENSE" "$app/Contents/Resources/licenses/Blood-LICENSE.txt"
 cp "$tools/.blood/default/THIRD-PARTY-NOTICES.md" "$app/Contents/Resources/licenses/Blood-THIRD-PARTY-NOTICES.md"
 # SIGN_AS="Developer ID Application: ..." signs the way Apple's notarizing asks for; without it, only for this Mac.

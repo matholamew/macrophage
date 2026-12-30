@@ -31,12 +31,22 @@ if [ ! -s "$keep/certificate.p12" ]; then
 fi
 if [ "${1:-}" != --local ]; then
     command -v gh >/dev/null || { echo "This needs GitHub's gh, signed in: https://cli.github.com" >&2; exit 1; }
-    # The secrets are only for the job named "release", and that only runs for main.
-    printf '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' | gh api -X PUT "repos/$repo/environments/release" --input - >/dev/null
-    gh api "repos/$repo/environments/release/deployment-branch-policies" --jq '.branch_policies[].name' | grep -qx main ||
-        gh api -X POST "repos/$repo/environments/release/deployment-branch-policies" -f name=main >/dev/null
-    gh secret set UPDATE_KEY --repo "$repo" --env release < "$keep/update-key"
-    openssl base64 -in "$keep/certificate.p12" | gh secret set MAC_CERTIFICATE --repo "$repo" --env release
+    openssl base64 -in "$keep/certificate.p12" > "$keep/certificate.txt"
+    # In a public repository the secrets are only for the job named "release", which only runs for main.
+    if printf '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' | gh api -X PUT "repos/$repo/environments/release" --input - >/dev/null 2>&1; then
+        gh api "repos/$repo/environments/release/deployment-branch-policies" --jq '.branch_policies[].name' | grep -qx main ||
+            gh api -X POST "repos/$repo/environments/release/deployment-branch-policies" -f name=main >/dev/null
+        gh secret set UPDATE_KEY --repo "$repo" --env release < "$keep/update-key"
+        gh secret set MAC_CERTIFICATE --repo "$repo" --env release < "$keep/certificate.txt"
+        for old in UPDATE_KEY MAC_CERTIFICATE; do gh secret delete "$old" --repo "$repo" 2>/dev/null || true; done
+        echo "GitHub has the secrets. Only the release job can read them."
+    else
+        gh secret set UPDATE_KEY --repo "$repo" < "$keep/update-key"
+        gh secret set MAC_CERTIFICATE --repo "$repo" < "$keep/certificate.txt"
+        echo "GitHub has the secrets, but every workflow in the repository can read them: a free account cannot"
+        echo "limit that while the repository is private. Run this again once it is public."
+    fi
+    rm "$keep/certificate.txt"
 fi
 echo "The public key, for KEY in update.blood:"
 cat "$keep/update-key.public"; echo

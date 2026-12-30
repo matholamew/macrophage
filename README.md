@@ -99,7 +99,8 @@ from a pretend release.
 
 When every test has passed on all three systems, GitHub signs and publishes it, and installed copies fetch it within four
 hours. A push that leaves the version alone releases nothing. The secrets are only readable by the `release` job, which
-runs for `main` alone.
+runs for `main` alone. On a free account GitHub can only limit them like that in a public repository, so run
+`tools/make-keys.sh` again after making this one public.
 
 ## What differs between systems
 

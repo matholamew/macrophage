@@ -21,7 +21,8 @@ if [ "$public" != "$known" ]; then
     echo "The secret key belongs to the public key $public, but update.blood has \"$known\"." >&2
     exit 1
 fi
-line() { printf '%s %s %s\n' "$1" "$(sha256sum "$folder/$2" | cut -d' ' -f1)" "$2"; }
+sum() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+line() { printf '%s %s %s\n' "$1" "$(sum "$folder/$2")" "$2"; }
 {
     echo "macrophage $version"
     line mac Macrophage-mac.zip

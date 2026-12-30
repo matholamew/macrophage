@@ -1,6 +1,6 @@
 Package {
     name: "macrophage"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "macrophage.main"
     toolchain: "0.0.28"
     deps: [

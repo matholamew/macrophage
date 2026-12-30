@@ -1,0 +1,372 @@
+/// What Blood's own window toolkit draws: the labels around the cell, and the options. The look
+/// follows blood-lang.org: near-black paper, one crimson, lowercase type, and stamps with worn edges.
+namespace macrophage
+
+priv const PAPER: u32 = 0x0A0A0A
+priv const RULE: u32 = 0x262626
+priv const RED: u32 = 0xDC1F3A
+priv const WHITE: u32 = 0xF2F2F2
+priv const GREY: u32 = 0xA8A8A8
+priv const DIM: u32 = 0x8A8A8A
+priv const EDGE: u32 = 0x4A4A4A
+priv const CLEAR: ui.Color = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+priv const NONE: ui.Insets = ui.Insets { top: 0.0, left: 0.0, right: 0.0, bottom: 0.0 }
+
+/// The site's typeface and the one for the name, from `fonts/`.
+pub const TYPE: u8 = ui.FACE_USER
+pub const TYPE_BOLD: u8 = ui.FACE_USER + 1
+pub const NAME: u8 = ui.FACE_USER + 2
+
+priv fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+priv fn font(size: f32, face: u8) -> ui.Font { ui.Font { size_pt: size, face, explicit_face: true } }
+
+/// Every letter of the typeface is as wide as every other: 0.6 of its size.
+priv fn wide(text: str, size: f32) -> f32 {
+    let n: u64 = 0
+    for b in std.bytes.of_str(text) { if b & 192 != 128 { n += 1 } }
+    n.to_f32() * size * 0.6
+}
+
+priv fn jag(seed: u64, i: u64) -> f32 { (((seed + i * 7919) * 2654435761 >> 13) % 1000).to_f32() / 1000.0 }
+
+priv const DOWN: u64 = 5
+
+/// Point `k` on the worn edge of a block: along the top, down the right, back and up.
+priv fn edge(seed: u64, k: u64, across: u64, w: f32, h: f32) -> ui.canvas.Pt {
+    let j = jag(seed, k) * 1.5
+    let along = (w - 2.0) / across.to_f32()
+    let fall = (h - 2.0) / DOWN.to_f32()
+    if k < across { ui.canvas.Pt { x: 1.0 + along * k.to_f32(), y: j } }
+    else if k < across + DOWN { ui.canvas.Pt { x: w - j, y: 1.0 + fall * (k - across).to_f32() } }
+    else if k < 2 * across + DOWN { ui.canvas.Pt { x: w - 1.0 - along * (k - across - DOWN).to_f32(), y: h - j } }
+    else { ui.canvas.Pt { x: j, y: h - 1.0 - fall * (k - 2 * across - DOWN).to_f32() } }
+}
+
+/// A block of ink with a worn edge, a little different for every word.
+priv fn ink_block(mut v: ui.View<Msg>, key: str, text: str, w: f32, h: f32, ink: u32) {
+    let seed: u64 = 7
+    for b in std.bytes.of_str(text) { seed = (seed * 31 + b.to_u64()) % 1_000_003 }
+    v.canvas_static(key, ui.Size { w, h }) { mut c =>
+        let mid = ui.canvas.Pt { x: w / 2.0, y: h / 2.0 }
+        let across: u64 = std.num.min<u64>((w / 7.0).to_u64() + 2, 46)
+        let n = 2 * (across + DOWN)
+        for i in 0..n { c.tri_solid(mid, edge(seed, i, across, w, h), edge(seed, (i + 1) % n, across, w, h), rgb(ink), 0) }
+    }
+    // The triangles leave hairlines between them, so all but the edge is painted once more.
+    v.col("$key-in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, pad: ui.Insets { top: 2.5, left: 2.5, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.rect("r", ui.Box { w: .Fixed { pt: w - 5.0 }, h: .Fixed { pt: h - 5.0 }, style: v.style(ui.Style { bg: .Some(rgb(ink)) }) })
+    }
+}
+
+priv fn words(mut v: ui.View<Msg>, key: str, text: str, w: f32, size: f32, face: u8, ink: u32) {
+    v.text_box(key, text, .Fixed { pt: w }, .Hug, v.style(ui.Style { font: font(size, face), color: .Some(rgb(ink)), text_align: .Some(.Center) }))
+}
+
+/// Black capitals on crimson, as the site marks what matters.
+priv fn stamp(mut v: ui.View<Msg>, key: str, text: str, size: f32) {
+    let up = text.upper()
+    let w = wide(up, size) + size
+    let h = size * 1.6
+    v.stack(key, ui.Box.fixed(w, h)) { mut v =>
+        ink_block(mut v, "ink", up, w, h, RED)
+        v.row("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center }) { mut v => words(mut v, "t", up, w, size, TYPE_BOLD, PAPER) }
+    }
+}
+
+/// A label beside the cell: a slip of black paper, or crimson when the file is over it.
+priv fn slip(mut v: ui.View<Msg>, key: str, text: str, at: At, on: bool) {
+    let w = wide(text, 14.0) + 24.0
+    let hold = ui.Box { w: .Fixed { pt: W }, h: .Fixed { pt: H }, pad: ui.Insets { top: at.y - 15.0, left: std.num.max(6.0, std.num.min(at.x - w / 2.0, W - w - 6.0)), right: 0.0, bottom: 0.0 } }
+    let show = if on { text.upper() } else { text.lower() }
+    v.col(key, hold) { mut v =>
+        v.stack("s", ui.Box.fixed(w, 30.0)) { mut v =>
+            ink_block(mut v, "ink", text, w, 30.0, if on { RED } else { PAPER })
+            v.row("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
+                words(mut v, "t", show, w, 14.0, if on { TYPE_BOLD } else { TYPE }, if on { PAPER } else { WHITE })
+            }
+        }
+    }
+}
+
+pub fn cell_view(a: App, mut v: ui.View<Msg>) {
+    v.stack("all", ui.Box.fixed(W, H)) { mut v =>
+        if a.body.scent is .Some(at) {
+            let k = pick(at, a.body.home, a.book.list.len(), a.book.cur)
+            for i in 0..a.book.list.len() { slip(mut v, "pick$i", a.book.list[i].label(), label_at(a.body.home, i), i == k) }
+        } else if a.note != "" { slip(mut v, "note", a.note, At { x: a.body.home.x, y: H - a.body.home.y - 26.0 }, false) }
+        result_card(a, mut v)
+        // Changes every frame, so that Blood draws one and the cell keeps moving.
+        v.rect("beat", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFFFFFF, 0.002 + 0.002 * std.f32.sin(a.clock * 9.0))) }) })
+    }
+}
+
+/// The finished picture's card. The picture itself is drawn on top by the Mac part, which also
+/// knows which button the pointer is on and passes on the clicks.
+priv fn result_card(a: App, mut v: ui.View<Msg>) {
+    if a.hang <= 0.0 { return }
+    let c = a.shown_card()
+    v.col("card", spot(c.x, c.y)) { mut v =>
+        v.rect("paper", ui.Box { w: .Fixed { pt: c.w }, h: .Fixed { pt: c.h }, style: v.style(ui.Style { bg: .Some(rgb(PAPER)), border: .Some(rgb(EDGE)), border_w: 1.0, radius: 3.0, shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: 0.45 }) })
+    }
+    if a.near <= 0.6 { return }
+    v.col("note", spot(c.grid.x, c.grid.y - 20.0)) { mut v => words(mut v, "t", a.sizes(), c.wide, 12.0, TYPE, GREY) }
+    let words = a.button_words()
+    let each = c.wide / c.cols.to_f32()
+    for i in 0..words.len() {
+        let on = a.hover == i + 1
+        v.col("b$i", spot(c.grid.x + (i % c.cols).to_f32() * each, c.grid.y + (i / c.cols).to_f32() * ROW)) { mut v =>
+            v.stack("s", ui.Box.fixed(each, ROW)) { mut v =>
+                if on { ink_block(mut v, "ink", words[i], each, ROW - 2.0, RED) }
+                v.row("in", ui.Box { w: .Fixed { pt: each }, h: .Fixed { pt: ROW - 2.0 }, align: .Center }) { mut v => words_in(mut v, words[i], each, on) }
+            }
+        }
+    }
+}
+
+/// The whole window, with its content starting at a point.
+priv fn spot(x: f32, y: f32) -> ui.Box { ui.Box { w: .Fixed { pt: W }, h: .Fixed { pt: H }, pad: ui.Insets { top: y, left: x, right: 0.0, bottom: 0.0 } } }
+
+priv fn words_in(mut v: ui.View<Msg>, text: str, wide: f32, on: bool) {
+    // A long recipe name gets smaller letters rather than losing its end.
+    let size = std.f32.min(12.0, (wide - 8.0) / (0.6 * std.num.max<u64>(text.len(), 1).to_f32()))
+    words(mut v, "t", text, wide, size, if on { TYPE_BOLD } else { TYPE }, if on { PAPER } else { WHITE })
+}
+
+/// One of a few words to pick. The picked one is stamped, the others wait in grey.
+priv fn choice(mut v: ui.View<Msg>, key: str, text: str, on: bool, move msg: Msg) {
+    let w = wide(text, 13.0) + 18.0
+    v.stack(key, ui.Box.fixed(w, 26.0)) { mut v =>
+        if on { ink_block(mut v, "ink", text, w, 26.0, RED) }
+        let st = v.style(ui.Style {
+            color: .Some(rgb(if on { PAPER } else { GREY })), hover_color: .Some(rgb(if on { PAPER } else { WHITE })),
+            bg: .Some(CLEAR), hover_bg: .Some(CLEAR), pressed_bg: .Some(CLEAR), pad: NONE,
+            font: font(13.0, if on { TYPE_BOLD } else { TYPE }), text_align: .Some(.Center),
+        })
+        v.button_box("b", text, .Fixed { pt: w }, .Fixed { pt: 26.0 }, st, msg)
+    }
+}
+
+priv fn small(mut v: ui.View<Msg>, key: str, text: str) {
+    v.text(key, text, v.style(ui.Style { font: font(12.0, TYPE), color: .Some(rgb(DIM)) }))
+}
+
+/// A setting: its name, what the present choice means, and the choices.
+priv fn setting(mut v: ui.View<Msg>, key: str, title: str, help: str, body: (mut ui.View<Msg>) -> ()) {
+    v.col(key, ui.Box { w: .Fill, gap: 9.0 }) { mut v =>
+        v.col("head", ui.Box { gap: 3.0 }) { mut v =>
+            v.text("title", title, v.style(ui.Style { font: font(15.0, TYPE_BOLD), color: .Some(rgb(WHITE)) }))
+            small(mut v, "help", help)
+        }
+        v.row("row", ui.Box { gap: 6.0 }) { mut v => body(mut v) }
+    }
+}
+
+priv fn rule(mut v: ui.View<Msg>, key: str) {
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(rgb(RULE)) }) })
+}
+
+pub const OPTIONS_W: f32 = 920.0
+pub const OPTIONS_H: f32 = 730.0
+priv const SIDE: f32 = 290.0
+priv const TABS: [str; 4] = ["pictures", "screenshots", "results", "on screen"]
+
+pub fn options_view(a: App, mut v: ui.View<Msg>) {
+    let page = v.style(ui.Style { bg: .Some(rgb(PAPER)) })
+    v.row("page", ui.Box { w: .Fill, h: .Fill, style: page }) { mut v =>
+        let side = v.style(ui.Style { pad: ui.Insets { top: 48.0, left: 32.0, right: 20.0, bottom: 28.0 } })
+        v.col("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill, gap: 14.0, style: side }) { mut v =>
+            if !a.portrait.is_none() { v.image("cell", ui.Size { w: 226.0, h: 226.0 }, a.portrait) }
+            v.text("name", "MACROPHAGE", v.style(ui.Style { font: font(45.0, NAME), color: .Some(rgb(RED)) }))
+            v.text("lead1", "a white blood cell", v.style(ui.Style { font: font(15.0, TYPE), color: .Some(rgb(WHITE)) }))
+            v.row("lead2", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text("a", "for", v.style(ui.Style { font: font(15.0, TYPE), color: .Some(rgb(WHITE)) }))
+                stamp(mut v, "b", "screenshots", 14.0)
+            }
+            v.rect("push", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill })
+            small(mut v, "key", "control + option + m")
+        }
+        v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(RULE)) }) })
+        let main = v.style(ui.Style { pad: ui.Insets { top: 44.0, left: 36.0, right: 36.0, bottom: 0.0 } })
+        v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 18.0, style: main }) { mut v =>
+            v.col("top", ui.Box { w: .Fill }) { mut v =>
+                v.row("tabs", ui.Box { gap: 28.0 }) { mut v => for i in 0..TABS.len() { tab(mut v, "tab$i", TABS[i], i == a.tab, .Tab(i)) } }
+                rule(mut v, "under")
+            }
+            // Scrolls when the window is too short for a tab. Each tab keeps its own place.
+            v.scroll("body${a.tab}", ui.Box { w: .Fill, h: .Fill, gap: 18.0 }) { mut v =>
+            if a.tab == 0 { pictures(a.book, a.sure, mut v) } else if a.tab == 1 { screenshots(a.prefs, mut v) } else if a.tab == 2 { results(a, mut v) } else { on_screen(a.prefs, a.login, mut v) }
+            v.rect("end", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 10.0 } })
+            }
+        }
+    }
+    v.key(.Escape, ui.Mods {}, Msg.Close)
+}
+
+priv fn tab(mut v: ui.View<Msg>, key: str, text: str, on: bool, move msg: Msg) {
+    let w = wide(text, 16.0) + 2.0
+    v.col(key, ui.Box { w: .Fixed { pt: w } }) { mut v =>
+        let st = v.style(ui.Style {
+            color: .Some(rgb(if on { WHITE } else { DIM })), hover_color: .Some(rgb(WHITE)), bg: .Some(CLEAR), hover_bg: .Some(CLEAR), pressed_bg: .Some(CLEAR),
+            pad: NONE, font: font(16.0, if on { TYPE_BOLD } else { TYPE }), text_align: .Some(.Center),
+        })
+        v.button_box("b", text, .Fixed { pt: w }, .Fixed { pt: 34.0 }, st, msg)
+        v.rect("u", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 3.0 }, style: v.style(ui.Style { bg: .Some(if on { rgb(RED) } else { CLEAR }) }) })
+    }
+}
+
+/// What the app calls a saved set of choices.
+priv const KIND: str = "blood type"
+
+priv fn pictures(b: Book, sure: bool, mut v: ui.View<Msg>) {
+    let r = b.list[b.cur]
+    // Long names go two to a line.
+    let all: f32 = 0.0
+    for x in b.list { all += wide(x.label(), 13.0) + 24.0 }
+    let each: u64 = if all > 548.0 { 2 } else { MAX_RECIPES }
+    v.col("use", ui.Box { w: .Fill, gap: 9.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
+            v.col("say", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.text("title", KIND, v.style(ui.Style { font: font(15.0, TYPE_BOLD), color: .Some(rgb(WHITE)) }))
+                small(mut v, "help", "how every picture you drop or take comes out.")
+            }
+            if b.list.len() < MAX_RECIPES { choice(mut v, "add", "+ new", false, .Add) }
+            if b.list.len() > 1 { choice(mut v, "del", if sure { "really delete?" } else { "delete" }, sure, .Remove) }
+        }
+        for from in 0..(b.list.len() + each - 1) / each {
+            v.row("row$from", ui.Box { gap: 6.0 }) { mut v =>
+                for i in from * each..std.num.min<u64>((from + 1) * each, b.list.len()) { choice(mut v, "use$i", b.list[i].label().lower(), i == b.cur, .Use(i)) }
+            }
+        }
+    }
+    rule(mut v, "r")
+    setting(mut v, "form", "format", match r.form { .Same => "stays the kind of file it was.", .Webp => "smallest files. nearly every app and site opens them.", .Jpg => "opens anywhere. text gets a little soft.", .Png => "opens anywhere and stays sharp." }) { mut v =>
+        choice(mut v, "same", "don't change", r.form == .Same, .Shape(.Same))
+        choice(mut v, "webp", "webp", r.form == .Webp, .Shape(.Webp))
+        choice(mut v, "jpg", "jpg", r.form == .Jpg, .Shape(.Jpg))
+        choice(mut v, "png", "png", r.form == .Png, .Shape(.Png))
+    }
+    if r.form != .Jpg {
+        setting(mut v, "shrink", "colors", if r.shrink == 0 { "every color stays. the largest files." } else if r.shrink == 1 { "256 colors. hard to notice on a screenshot." } else { "64 colors. shows in photos and soft shadows." }) { mut v =>
+            choice(mut v, "s0", "all", r.shrink == 0, .Shrink(0))
+            choice(mut v, "s1", "fewer", r.shrink == 1, .Shrink(1))
+            choice(mut v, "s2", "fewest", r.shrink == 2, .Shrink(2))
+        }
+    }
+    if r.form == .Jpg || r.form == .Same {
+        setting(mut v, "quality", "jpg quality", if r.form == .Same { "only for pictures that are already jpg." } else { "lower is smaller and rougher." }) { mut v =>
+            for q in [50u64, 65, 80, 90] { choice(mut v, "q$q", "$q", r.quality == q, .Quality(q)) }
+        }
+    }
+    setting(mut v, "size", "width", if r.size == 0 { "a retina screenshot at normal size, half as wide. others stay as they are." } else if r.size == 100 { "same as the original." } else if r.size < 100 { "${r.size}% of the original." } else { "never wider than this. smaller pictures stay as they are." }) { mut v =>
+        choice(mut v, "z100", "same", r.size == 100, .Size(100))
+        choice(mut v, "z0", "retina to 1x", r.size == 0, .Size(0))
+        for s in [75u64, 50, 25] { choice(mut v, "z$s", "$s%", r.size == s, .Size(s)) }
+        for s in [1920u64, 1280, 800] { choice(mut v, "z$s", "$s px", r.size == s, .Size(s)) }
+    }
+    setting(mut v, "fit", "file size limit", if r.fit == 0 { "off." } else { "gives up color or quality first, then width, until it fits." }) { mut v =>
+        for f in [0u64, 100, 250, 500, 1000] { choice(mut v, "f$f", if f == 0 { "no limit" } else { limit_text(f).lower() }, r.fit == f, .Fit(f)) }
+    }
+}
+
+priv fn screenshots(p: Prefs, mut v: ui.View<Msg>) {
+    setting(mut v, "auto", "new screenshots", if p.auto { "eaten as soon as you take them." } else { "left alone. you can still drag pictures in." }) { mut v =>
+        let q = p
+        q.auto = true
+        choice(mut v, "on", "catch", p.auto, .Choose(q))
+        q.auto = false
+        choice(mut v, "off", "ignore", !p.auto, .Choose(q))
+    }
+    setting(mut v, "trash", "the original", if p.trash { "goes to the trash once the small one is saved. dragged pictures are always kept." } else { "stays where it is." }) { mut v =>
+        let q = p
+        q.trash = false
+        choice(mut v, "keep", "keep", !p.trash, .Choose(q))
+        q.trash = true
+        choice(mut v, "bin", "trash", p.trash, .Choose(q))
+    }
+    setting(mut v, "skip", "skip small ones", if p.skip == 0 { "every screenshot is eaten, whatever its size." } else { "screenshots under ${p.skip} kb are left alone." }) { mut v =>
+        for s in [0u64, 50, 100, 250] {
+            let q = p
+            q.skip = s
+            choice(mut v, "s$s", if s == 0 { "never" } else { "under $s kb" }, p.skip == s, .Choose(q))
+        }
+    }
+}
+
+priv fn results(a: App, mut v: ui.View<Msg>) {
+    let p = a.prefs
+    setting(mut v, "copy", "clipboard", if p.copy { "each result is copied, ready to paste." } else { "the clipboard is left alone. point at a finished picture to copy it." }) { mut v =>
+        let q = p
+        q.copy = true
+        choice(mut v, "on", "copy", p.copy, .Choose(q))
+        q.copy = false
+        choice(mut v, "off", "don't copy", !p.copy, .Choose(q))
+    }
+    setting(mut v, "beside", "folder", "for screenshots and for pictures you drag in.") { mut v =>
+        choice(mut v, "own", "pictures/macrophage", !p.beside && a.into == "", .Beside(false))
+        choice(mut v, "next", "the original's", p.beside, .Beside(true))
+        choice(mut v, "other", if a.into != "" && !p.beside { short(base(a.into).lower()) } else { "another..." }, a.into != "" && !p.beside, .Elsewhere)
+        if !p.beside { choice(mut v, "open", "open it", false, .Results) }
+    }
+    v.col("name", ui.Box { w: .Fill, gap: 9.0 }) { mut v =>
+        v.col("head", ui.Box { gap: 3.0 }) { mut v =>
+            v.text("title", "file name", v.style(ui.Style { font: font(15.0, TYPE_BOLD), color: .Some(rgb(WHITE)) }))
+            small(mut v, "help", "{name} is the original's name. {date} and {time} work too.")
+        }
+        let st = v.style(ui.Style { bg: .Some(rgb(0x141414)), border: .Some(rgb(EDGE)), border_w: 1.0, color: .Some(rgb(WHITE)), font: font(14.0, TYPE), pad: ui.Insets { top: 7.0, left: 10.0, right: 10.0, bottom: 7.0 } })
+        v.field("pattern", "file name", a.pattern, ui.FieldSpec { w: .Fixed { pt: 340.0 }, style: st }) { move s => Msg.Name(s) }
+        small(mut v, "eg", "screenshot 12.png becomes ${named(a.pattern, "screenshot 12", "2026-12-30", "09.41.07")}.${if a.book.list[a.book.cur].form == .Same { "png" } else { a.book.list[a.book.cur].form.word() }}")
+    }
+}
+
+priv fn short(s: str) -> str { if s.len() > 22 { "${s[0..s.floor_char_boundary(20)]}..." } else { s.clone() } }
+
+priv const CORNERS: [str; 4] = ["bottom left", "bottom right", "top left", "top right"]
+
+priv fn on_screen(p: Prefs, login: bool, mut v: ui.View<Msg>) {
+    v.row("where", ui.Box { gap: 24.0, align: .Center }) { mut v =>
+        // A small screen with a corner to click.
+        let glass = v.style(ui.Style { bg: .Some(rgb(EDGE)), radius: 4.0, pad: ui.Insets { top: 1.0, left: 1.0, right: 1.0, bottom: 1.0 } })
+        v.col("screen", ui.Box { w: .Fixed { pt: 166.0 }, h: .Fixed { pt: 106.0 }, style: glass }) { mut v =>
+            for row in 0..2u64 {
+                v.row("row$row", ui.Box {}) { mut v => for col in 0..2u64 { corner(mut v, p, (1 - row) * 2 + col) } }
+            }
+        }
+        v.col("say", ui.Box { gap: 3.0 }) { mut v =>
+            v.text("title", "corner", v.style(ui.Style { font: font(15.0, TYPE_BOLD), color: .Some(rgb(WHITE)) }))
+            small(mut v, "help", "${CORNERS[p.corner]}. click another to move the cell.")
+        }
+    }
+    setting(mut v, "drag", "when you drag a picture", if p.drag { "the cell comes out to catch it." } else { "the cell stays hidden. open it from the menu bar." }) { mut v =>
+        let q = p
+        q.drag = true
+        choice(mut v, "on", "come out", p.drag, .Choose(q))
+        q.drag = false
+        choice(mut v, "off", "stay hidden", !p.drag, .Choose(q))
+    }
+    setting(mut v, "linger", "finished picture", "how long it hangs on screen. the saved file stays.") { mut v =>
+        let names = ["10 seconds", "30 seconds", "a minute", "until i take it"]
+        let times: [u64; 4] = [10, 30, 60, 0]
+        for i in 0..4u64 {
+            let q = p
+            q.linger = times[i]
+            choice(mut v, "l$i", names[i], p.linger == times[i], .Choose(q))
+        }
+    }
+    setting(mut v, "login", "open at login", "it waits in the menu bar.") { mut v =>
+        choice(mut v, "on", "yes", login, if login { .Look } else { .Login })
+        choice(mut v, "off", "no", !login, if login { .Login } else { .Look })
+    }
+}
+
+priv fn corner(mut v: ui.View<Msg>, p: Prefs, i: u64) {
+    let q = p
+    q.corner = i
+    let right = i & 1 == 1
+    let top = i & 2 == 2
+    let on = p.corner == i
+    let st = v.style(ui.Style { bg: .Some(rgb(PAPER)), hover_bg: .Some(rgb(0x1A1A1A)), pad: ui.Insets { left: if right { 62.0 } else { 8.0 }, top: if top { 8.0 } else { 32.0 }, right: 0.0, bottom: 0.0 } })
+    v.col("c$i", ui.Box { w: .Fixed { pt: 82.0 }, h: .Fixed { pt: 52.0 }, style: st }) { mut v =>
+        v.rect("dot", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { bg: .Some(rgb(if on { RED } else { EDGE })), radius: 6.0 }) })
+    }
+    v.on_click(Msg.Choose(q))
+}

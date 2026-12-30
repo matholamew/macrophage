@@ -1,0 +1,19 @@
+Package {
+    name: "macrophage"
+    version: "0.1.0"
+    entry: "macrophage.main"
+    toolchain: "0.0.28"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "shader", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["mg_attach", "mg_pose", "mg_picture", "mg_result", "mg_poll", "mg_error", "mg_frames", "mg_folder", "mg_watch", "mg_shot", "mg_trash", "mg_menu", "mg_place", "mg_open", "mg_login", "mg_drags", "mg_fonts", "mg_copy", "mg_reveal", "mg_untrash", "mg_choose"]
+        macos: Link { c_sources: ["cell_mac.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "Metal", "QuartzCore", "ImageIO", "CoreGraphics", "Carbon", "ServiceManagement"] }
+        linux: Link { c_sources: ["cell_stub.c"] }
+    }
+}

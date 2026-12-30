@@ -1,0 +1,106 @@
+/// Deciding which files in the screenshot folder are new and finished, how long the cell stays on
+/// screen, and the choices that are not about pictures. No windows and no files in here.
+namespace macrophage
+
+/// A file that is not hidden, as it looks now.
+pub struct Sight { name: str, size: u64 }
+
+struct Trail { name: str, size: u64 }
+
+/// `seen` holds names without their endings. A name stays in it for good, so a file that another app
+/// rewrites, or turns into another format, is not eaten twice.
+pub struct Hunt { seen: Vec<str> = [], trail: Vec<Trail> = [], ready: bool = false }
+
+pub fn stem(name: str) -> str {
+    let i = try { name.rfind(".")? } catch { _ => return name.clone() }
+    if i > 0 { name[0..i].clone() } else { name.clone() }
+}
+
+pub fn eatable(name: str) -> bool {
+    let low = name.lower()
+    for e in [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"] { if low.ends_with(e) { return !low.starts_with(".") } }
+    false
+}
+
+/// The names worth looking at: pictures not met before.
+pub fn Hunt.fresh(h: Hunt, name: str) -> bool {
+    if !eatable(name) { return false }
+    let s = stem(name)
+    for x in h.seen { if made_from(s, x) { return false } }
+    true
+}
+
+/// Whether a name is `old` itself or something made from it, such as "Screenshot small". Not a
+/// second screen's "Screenshot (2)", and not "Screenshot 12" after "Screenshot 1".
+priv fn made_from(name: str, old: str) -> bool {
+    if !name.starts_with(old) { return false }
+    let more = std.bytes.of_str(name).view_of()[old.len()..name.len()]
+    more.len() == 0 || !((more[0] >= 48 && more[0] <= 57) || (more.len() > 1 && more[0] == 32 && more[1] == 40))
+}
+
+/// Everything already in the folder is left alone: only what comes later is food.
+pub fn Hunt.settle(mut h: Hunt, names: Vec<str>) {
+    for n in names { if h.fresh(n) { h.seen.push(stem(n)) } }
+    h.trail = []
+    h.ready = true
+}
+
+/// The cell's own results are never food, wherever they are put.
+pub fn Hunt.own(mut h: Hunt, name: str) { h.seen.push(stem(name)) }
+
+/// One look at the new screenshots in the folder. Gives back the finished ones: those with the same
+/// size as at the last look.
+pub fn Hunt.look(mut h: Hunt, sights: Vec<Sight>) -> Vec<str> {
+    let done: Vec<str> = []
+    let trail: Vec<Trail> = []
+    for s in sights {
+        let still = false
+        for t in h.trail { if t.name == s.name && t.size == s.size && s.size > 0 { still = true } }
+        if still { done.push(s.name.clone()); h.seen.push(stem(s.name)) } else { trail.push(Trail { name: s.name.clone(), size: s.size }) }
+    }
+    h.trail = move trail
+    done
+}
+
+/// How long the cell stays. Not on screen it costs nothing: no clock runs and nothing is drawn.
+pub struct Stay { out: bool = false, left: f32 = 0.0, fade: f32 = 0.0 }
+
+pub fn Stay.show(mut s: Stay, seconds: f32) { s.out = true; s.left = std.num.max(s.left, seconds) }
+
+/// `held` while there is a reason to stay: a meal, a file being dragged, or the pointer on the cell.
+pub fn Stay.live(mut s: Stay, dt: f32, held: bool) {
+    if held { s.left = std.num.max(s.left, 1.5) } else { s.left = std.num.max(s.left - dt, 0.0) }
+    let to = if s.left > 0.0 { dt * 5.0 } else { -dt * 3.0 }
+    s.fade = std.num.min(std.num.max(s.fade + to, 0.0), 1.0)
+    if s.left <= 0.0 && s.fade <= 0.0 { s.out = false }
+}
+
+/// `corner`: 0 bottom left, 1 bottom right, 2 top left, 3 top right.
+/// `skip`: screenshots under this many KB are left alone. `copy`: the result goes on the clipboard.
+/// `linger`: seconds a finished picture stays on screen. 0 keeps it there until it is taken.
+@derive(Copy, Eq, Show)
+pub struct Prefs { auto: bool = true, drag: bool = true, trash: bool = false, beside: bool = false, corner: u64 = 0, linger: u64 = 30, copy: bool = true, skip: u64 = 0 }
+
+pub fn bit(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+pub fn Prefs.save(p: Prefs) -> str { "auto ${bit(p.auto)}\ndrag ${bit(p.drag)}\ntrash ${bit(p.trash)}\nbeside ${bit(p.beside)}\ncorner ${p.corner}\nlinger ${p.linger}\ncopy ${bit(p.copy)}\nskip ${p.skip}\n" }
+
+/// Reads what `save` wrote. A line it does not understand changes nothing.
+pub fn Prefs.load(text: str) -> Prefs {
+    let p = Prefs {}
+    for l in text.split("\n") {
+        let w = l.split(" ")
+        if w.len() != 2 { continue }
+        let .Some(n) = number(w[1], 0, 600) else { continue }
+        if w[0] == "linger" { p.linger = n }
+        if w[0] == "skip" { p.skip = n }
+        if w[0] == "corner" && n < 4 { p.corner = n }
+        if n > 1 { continue }
+        if w[0] == "auto" { p.auto = n == 1 }
+        if w[0] == "drag" { p.drag = n == 1 }
+        if w[0] == "trash" { p.trash = n == 1 }
+        if w[0] == "copy" { p.copy = n == 1 }
+        if w[0] == "beside" { p.beside = n == 1 }
+    }
+    p
+}

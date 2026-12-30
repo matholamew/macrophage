@@ -1,0 +1,192 @@
+/// The cell's body and one meal, as numbers over time. No windows and no files in here.
+namespace macrophage
+
+pub const W: f32 = 460.0
+pub const H: f32 = 540.0
+/// Where the cell rests in its window: tight in the corner of the screen it was given.
+pub const HOME: At = At { x: 118.0, y: 422.0 }
+pub fn home_in(corner: u64) -> At { At { x: if corner & 1 == 1 { W - 118.0 } else { 118.0 }, y: if corner & 2 == 2 { 118.0 } else { H - 118.0 } } }
+/// Away from the edges of the screen: 1 to the right or down, -1 to the left or up.
+priv fn inward(home: At) -> At { At { x: if home.x < W / 2.0 { 1.0 } else { -1.0 }, y: if home.y < H / 2.0 { 1.0 } else { -1.0 } } }
+/// Where a finished picture hangs.
+pub fn exit_from(home: At) -> At { At { x: home.x, y: home.y + 202.0 * inward(home).y } }
+/// The finished picture, right against the cell. Under the pointer it grows and gets a dark card
+/// for its size and its buttons. All in points.
+@derive(Copy)
+pub struct Card { x: f32, y: f32, w: f32, h: f32, pic: At, half: f32, grid: At, wide: f32, cols: u64, rows: u64 }
+pub const ROW: f32 = 28.0
+priv const PAD: f32 = 8.0
+priv const NOTE: f32 = 24.0
+
+/// `w` and `h` are the picture's pixels. `out` goes from 0 to 1 as it leaves the drop, `near` from
+/// 0 to 1 while the pointer is on it. It only ever grows away from the cell, so the pointer stays on it.
+pub fn card(home: At, w: f32, h: f32, out: f32, near: f32, cols: u64, rows: u64) -> Card {
+    let foot = NOTE + rows.to_f32() * ROW
+    let ratio = std.f32.max(w, 1.0) / std.f32.max(h, 1.0)
+    let pw = std.f32.min(w, std.f32.min(mix(72.0, W - 32.0, near), mix(72.0, 280.0 - foot, near) * ratio))
+    let ph = pw / ratio
+    let cw = mix(pw + 2.0, W - 16.0, near)
+    let pad = mix(1.0, PAD, near)
+    let ch = ph + 2.0 * pad + foot * near
+    let side = mix(std.f32.max(8.0, 118.0 - cw / 2.0), 8.0, near)
+    let x = if home.x < W / 2.0 { side } else { W - side - cw }
+    let y = if home.y < H / 2.0 { home.y + 106.0 } else { home.y - 106.0 - ch }
+    let e = exit_from(home)
+    let small = SMALL * 0.8
+    Card {
+        x: mix(e.x - small, x, out), y: mix(e.y - small, y, out), w: mix(small * 2.0, cw, out), h: mix(small * 2.0, ch, out),
+        pic: between(e, At { x: x + cw / 2.0, y: y + pad + ph / 2.0 }, out), half: mix(small, std.f32.max(pw, ph) / 2.0, out),
+        grid: At { x: x + PAD, y: y + pad + ph + NOTE }, wide: cw - 2.0 * PAD, cols, rows,
+    }
+}
+/// Where a caught screenshot comes in.
+pub fn door(home: At) -> At { At { x: home.x + 215.0 * inward(home).x, y: home.y } }
+pub const BIG: f32 = 100.0
+pub const SMALL: f32 = 45.0
+
+@derive(Copy, Eq, Show)
+pub struct At { x: f32, y: f32 }
+
+@derive(Copy, Eq, Show)
+pub enum Step { Rest, Reach, Close, Pull, Digest, Form, Bud, LetGo, Refuse }
+
+/// Everything the shader needs for one frame.
+@derive(Copy)
+pub struct Pose {
+    cell: At = HOME, food: At = HOME, nuc: At = HOME
+    /// Where the drop that carries the result out is: always round the picture.
+    out: At = HOME
+    reach: f32 = 0.0, shut: f32 = 0.0, small: f32 = SMALL, pocket: f32 = 0.0, bud: f32 = 0.0
+    dissolve: f32 = 0.0
+    /// 0 shows no picture, 1 the file going in, 2 the result coming out.
+    picture: u8 = 0
+}
+
+pub struct Body {
+    home: At = HOME
+    step: Step = Step.Rest
+    p: f32 = 0.0
+    pose: Pose = Pose {}
+    /// Where a dragged file is hovering, if one is.
+    scent: Option<At> = .None
+    sniff: f32 = 0.0
+    from: At = HOME
+    lean: At = HOME
+}
+
+priv fn ease(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
+priv fn mix(a: f32, b: f32, x: f32) -> f32 { a + (b - a) * x }
+priv fn between(a: At, b: At, x: f32) -> At { At { x: mix(a.x, b.x, x), y: mix(a.y, b.y, x) } }
+pub fn gap(a: At, b: At) -> f32 { std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) }
+
+priv fn seconds(s: Step) -> f32 {
+    match s { .Rest => 1.0, .Reach => 0.8, .Close => 0.45, .Pull => 0.8, .Digest => 1.7, .Form => 0.7, .Bud => 0.8, .LetGo => 0.55, .Refuse => 0.8 }
+}
+
+/// Starts a meal at `at`, kept far enough from the window's edge for the arms to fit round it.
+pub fn Body.eat(mut b: Body, drop: At) {
+    let at = At { x: std.num.min(std.num.max(drop.x, 62.0), W - 62.0), y: std.num.min(std.num.max(drop.y, 62.0), H - 62.0) }
+    b.step = .Reach
+    b.p = 0.0
+    b.scent = .None
+    b.pose = Pose { cell: b.pose.cell, food: at, nuc: b.pose.nuc, reach: b.sniff, picture: 1 }
+    b.from = At { x: b.sniff, y: 0.0 }
+    b.lean = b.pose.cell
+    b.sniff = 0.0
+}
+
+/// Moves to another corner at once. Only between meals.
+pub fn Body.settle(mut b: Body, home: At) {
+    b.home = home
+    b.pose = Pose { cell: home, food: home, out: home, nuc: home }
+}
+
+/// Where in the cell the pocket sits: on the side the file came from.
+priv fn pocket_at(b: Body) -> At {
+    let d = gap(b.from, b.home)
+    if d < 1.0 { return At { x: b.home.x + BIG * 0.3, y: b.home.y + BIG * 0.1 } }
+    let k = BIG * 0.34 / d
+    At { x: b.home.x + (b.from.x - b.home.x) * k, y: b.home.y + (b.from.y - b.home.y) * k }
+}
+
+/// Moves time on by `dt` seconds. `ready` is `.None` while the picture is still being converted,
+/// then whether it worked. Returns true at the moment the result is let go.
+pub fn Body.live(mut b: Body, dt: f32, ready: Option<bool>) -> bool {
+    let slow = std.f32.min(1.0, dt * 5.0)
+    if b.step == .Rest {
+        let want = b.scent is .Some(_)
+        b.sniff = mix(b.sniff, if want { 0.42 } else { 0.0 }, std.f32.min(1.0, dt * 6.0))
+        if b.scent is .Some(s) { b.pose.food = s }
+        b.pose.reach = if b.sniff < 0.01 { 0.0 } else { b.sniff }
+        b.pose.cell = between(b.pose.cell, if want { between(b.home, b.pose.food, 0.12) } else { b.home }, slow)
+        b.nucleus(slow, 0.06 + b.pose.reach * 0.4)
+        return false
+    }
+    b.p = std.f32.min(1.0, b.p + dt / seconds(b.step))
+    let e = ease(b.p)
+    let done = false
+    match b.step {
+        .Rest => ()
+        .Reach => { b.pose.reach = mix(b.from.x, 1.0, e) }
+        .Close => { b.pose.shut = e; b.pose.pocket = e }
+        .Pull => {
+            let to = pocket_at(b)
+            b.pose.food = between(b.from, to, e)
+            b.pose.cell = between(b.lean, b.home, e)
+            b.pose.small = SMALL * mix(1.0, 0.66, e)
+            b.pose.reach = 1.0 - ease(std.f32.max(0.0, b.p * 1.6 - 0.6))
+            if b.pose.reach <= 0.0 { b.pose.shut = 0.0 }
+        }
+        .Digest => { b.pose.dissolve = b.p }
+        .Form => { b.pose.dissolve = 1.0 - e }
+        .Bud | .Refuse => {
+            b.pose.food = between(b.from, exit_from(b.home), e)
+            b.pose.small = SMALL * mix(0.66, 1.0, e)
+            b.pose.bud = e
+            b.pose.out = b.pose.food
+        }
+        .LetGo => { b.pose.bud = 1.0 - e }
+    }
+    b.nucleus(slow, 0.24)
+    if b.p >= 1.0 {
+        b.p = 0.0
+        match b.step {
+            .Rest => ()
+            .Reach => { b.step = .Close }
+            .Close => { b.step = .Pull; b.from = b.pose.food }
+            .Pull => { b.pose.shut = 0.0; b.pose.reach = 0.0; b.step = .Digest }
+            .Digest => {
+                match ready {
+                    // A big picture can take longer than the show: keep digesting.
+                    .None => { b.p = 0.98 }
+                    .Some(true) => { b.step = .Form; b.pose.picture = 2 }
+                    .Some(false) => { b.step = .Refuse; b.pose.dissolve = 0.0; b.from = b.pose.food }
+                }
+            }
+            .Form => { b.step = .Bud; b.from = b.pose.food }
+            .Bud | .Refuse => { b.step = .LetGo }
+            .LetGo => { b.step = .Rest; b.pose = Pose { cell: b.home, food: b.home, out: b.home, nuc: b.pose.nuc }; done = true }
+        }
+    }
+    done
+}
+
+/// The nucleus drifts away from whatever the cell is busy with.
+priv fn Body.nucleus(mut b: Body, slow: f32, share: f32) {
+    let d = std.f32.max(gap(b.pose.food, b.pose.cell), 0.01)
+    let k = std.f32.min(1.0, d / BIG) * share * BIG / d
+    let to = At { x: b.pose.cell.x - (b.pose.food.x - b.pose.cell.x) * k, y: b.pose.cell.y - (b.pose.food.y - b.pose.cell.y) * k }
+    b.pose.nuc = between(b.pose.nuc, to, slow)
+}
+
+/// The labels for a one-time choice: a column beside the cell, away from the edge of the screen.
+pub fn label_at(home: At, i: u64) -> At { At { x: home.x + 232.0 * inward(home).x, y: home.y + (i.to_f32() - 1.5) * 64.0 } }
+
+/// The recipe for a file at `at`: a label if it is on one, else the one in use.
+pub fn pick(at: At, home: At, count: u64, cur: u64) -> u64 {
+    for i in 0..std.num.min<u64>(count, 4) {
+        let s = label_at(home, i)
+        if std.f32.abs(at.x - s.x) < 100.0 && std.f32.abs(at.y - s.y) < 32.0 { return i }
+    }
+    cur
+}

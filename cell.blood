@@ -1,0 +1,147 @@
+/// The living cell: one soft shape, drawn by the graphics card. Written in WGSL, translated by `shader`.
+namespace macrophage
+
+pub const CELL: str = "struct Params {
+  // @hidden
+  c: vec2f,
+  // @hidden
+  target_at: vec2f,
+  // @hidden
+  out_at: vec2f,
+  // @hidden
+  nuc: vec2f,
+  // @hidden
+  big: f32,
+  // @hidden
+  reach: f32,
+  // @hidden
+  shut: f32,
+  // @hidden
+  small: f32,
+  // @hidden
+  pocket: f32,
+  // @hidden
+  bud: f32,
+}
+
+fn sm(a: f32, d: f32, z: f32) -> f32 {
+  let h = max(z - abs(a - d), 0.0) / z;
+  return min(a, d) - h * h * z * 0.25;
+}
+fn sg(q: vec2f, a: vec2f, d: vec2f) -> f32 {
+  let x = q - a;
+  let y = d - a;
+  return length(x - y * clamp(dot(x, y) / max(dot(y, y), 0.01), 0.0, 1.0));
+}
+fn arm(d0: f32, q: vec2f, m: vec2f, f: vec2f, z: f32) -> f32 {
+  let s = params.small;
+  let a = params.c + m * z * params.big * 0.5;
+  let p = params.target_at + m * z * s * 0.92;
+  let e = params.target_at + f * s * 0.92 + m * z * s * 0.1;
+  var d = sm(d0, sg(q, a, mix(a, p, params.reach)) - mix(params.big * 0.2, s * 0.3, params.reach), 30.0);
+  if (params.shut > 0.0) {
+    d = sm(d, sg(q, p, mix(p, e, params.shut)) - s * 0.27, 16.0);
+  }
+  return d;
+}
+fn body(q: vec2f) -> f32 {
+  let t = frame.time;
+  let r = params.big;
+  let e = q - params.c;
+  let l = length(e);
+  let a = atan2(e.y, e.x);
+  let u = e / max(l, 0.01);
+  var d = l - r * (1.0 + 0.06 * sin(a * 3.0 + t * 0.9) + 0.045 * sin(a * 5.0 - t * 1.3) + 0.04 * sin(a * 2.0 - t * 0.6));
+  let n = vnoise(u * 5.0 + vec2f(t * 0.3, t * 0.3));
+  d -= r * 0.2 * n * n * n;
+  if (params.reach > 0.0) {
+    let s = params.small;
+    var f = params.target_at - params.c;
+    f = f / max(length(f), 1.0);
+    let m = vec2f(-f.y, f.x);
+    d = sm(d, sg(q, params.c, mix(params.c, params.target_at - f * s * 0.95, params.reach)) - r * 0.34 * params.reach, 40.0);
+    d = arm(d, q, m, f, 1.0);
+    d = arm(d, q, m, f, -1.0);
+  }
+  if (params.bud > 0.0) {
+    d = sm(d, length(q - params.out_at) - params.small * 1.02 * params.bud, 34.0);
+    d = sm(d, sg(q, params.c, params.out_at) - r * 0.16 * params.bud, 34.0);
+  }
+  return d;
+}
+
+// One dot of the cell: its colour, and in w how large it is printed.
+fn dot_at(p: vec2f) -> vec4f {
+  let t = frame.time;
+  let r = params.big;
+  let s = params.small;
+  let tt = params.target_at;
+  let d = body(p);
+  if (d > 0.0) { return vec4f(0.0); }
+  let gr = vec2f(body(p + vec2f(1.5, 0.0)) - d, body(p + vec2f(0.0, 1.5)) - d) / 1.5;
+  let h = clamp(-d / 26.0, 0.0, 1.0);
+  let n = normalize(vec3f(gr * (1.0 - h) * 1.1, 0.35 + h));
+  let li = clamp(dot(n, normalize(vec3f(-0.5, -0.65, 0.6))), 0.0, 1.0);
+  let q = p - params.c;
+  let gn = vnoise(q * 0.05 + vec2f(t * 0.12, t * 0.12)) * 0.65 + vnoise(q * 0.13 - vec2f(t * 0.1, t * 0.1)) * 0.35;
+  let rim = 1.0 - smoothstep(2.0, 9.0, -d);
+  // The body: white blood on black, darker where the light does not reach.
+  var ink = clamp(0.46 - dot(q, vec2f(0.5, 0.65)) / r * 0.36 + (li - 0.6) * (1.0 - h) * 0.7 + (gn - 0.5) * 0.5 + rim * 0.3, 0.07, 1.0);
+  var col = mix(vec3f(0.62, 0.36, 0.42), vec3f(0.98, 0.95, 0.95), smoothstep(0.08, 0.55, ink));
+  for (var i = 0; i < 11; i++) {
+    let f = f32(i);
+    var o = params.c + r * vec2f(cos(f * 2.4 + t * 0.11), sin(f * 2.4 + t * 0.13)) * (0.42 + 0.38 * hash12(vec2f(f, 3.0)));
+    let red = step(4.5, f);
+    o = mix(o, tt + s * 0.86 * vec2f(cos(f * 1.05 + t * 1.4), sin(f * 1.05 + t * 1.4)), params.pocket * (1.0 - params.bud) * red * 0.95);
+    let rr = r * (0.055 + 0.05 * hash12(vec2f(f, 7.0)));
+    let m = (1.0 - smoothstep(-1.5, 1.5, length(p - o) - rr)) * red;
+    col = mix(col, vec3f(1.0, 0.24, 0.36), m);
+    ink = mix(ink, 0.9, m);
+  }
+  // Kidney-shaped nucleus, in the site's crimson.
+  let u = p - params.nuc;
+  var nd = length(u / vec2f(1.22, 0.96)) - r * 0.40;
+  nd = -sm(-nd, length(u - vec2f(r * 0.08, -r * 0.44)) - r * 0.26, 14.0);
+  nd -= r * 0.03 * sin(atan2(u.y, u.x) * 4.0 + t * 0.4);
+  let nh = clamp(-nd / 22.0, 0.0, 1.0);
+  let hot = 1.0 - smoothstep(0.0, r * 0.2, length(u - vec2f(-r * 0.24, -r * 0.10)));
+  let shine = clamp(0.35 + nh * 0.3 - dot(u, vec2f(0.6, 0.8)) / r * 0.7 + hot * 0.4, 0.12, 1.0);
+  var nc = mix(vec3f(0.42, 0.05, 0.11), vec3f(0.86, 0.12, 0.23), smoothstep(0.1, 0.5, shine));
+  nc = mix(nc, vec3f(1.0, 0.86, 0.89), smoothstep(0.75, 1.0, shine));
+  let nm = 1.0 - smoothstep(-1.0, 1.0, nd);
+  col = mix(col, nc, nm);
+  ink = mix(ink, 0.35 + shine * 0.6, nm);
+  // A dark gap round the nucleus keeps the two apart.
+  ink *= 1.0 - 0.75 * (1.0 - smoothstep(0.0, 5.0, abs(nd - 3.0)));
+  return vec4f(col, ink);
+}
+
+// The cell is printed in dots, like the pictures on blood-lang.org.
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let p = px / frame.dpr;
+  let d = body(p);
+  if (d > 22.0) { return vec4f(0.0); }
+  let pitch = vec2f(3.4, 2.9);
+  let row = floor(p.y / pitch.y);
+  let shift = (row - 2.0 * floor(row * 0.5)) * 0.5;
+  let at = vec2f((floor(p.x / pitch.x - shift) + 0.5 + shift) * pitch.x, (row + 0.5) * pitch.y);
+  let inside = 1.0 - smoothstep(-0.7, 0.7, d);
+  let k = 0.75 / frame.dpr;
+  let dot = dot_at(at);
+  let mask = (1.0 - smoothstep(-k, k, length(p - at) - 1.78 * sqrt(dot.w))) * step(0.01, dot.w);
+  let s = params.small;
+  let pv = length(p - params.target_at) - s * 0.98 * (1.0 + 0.03 * sin(frame.time * 3.0));
+  // The pocket is clear, so the meal shows, with a crimson edge.
+  let clear = params.pocket * (1.0 - smoothstep(-1.5, 1.5, pv));
+  let edge = params.pocket * (1.0 - smoothstep(0.6, 1.8, abs(pv)));
+  var col = mix(vec3f(0.039, 0.039, 0.039), dot.xyz, mask * (1.0 - clear));
+  var al = mix(0.94, 0.12, clear);
+  col = mix(col, vec3f(0.86, 0.12, 0.23), edge);
+  al = max(al, edge);
+  let open = mix(1.0, smoothstep(s * 0.95, s * 1.6, length(p - params.target_at)), clamp(params.reach * 2.0, 0.0, 1.0));
+  let sa = 0.38 * open * (1.0 - smoothstep(-2.0, 22.0, d)) * (1.0 - inside);
+  let a = inside * al + sa;
+  if (a < 0.002) { return vec4f(0.0); }
+  return vec4f(col * inside * al / a, a);
+}
+"

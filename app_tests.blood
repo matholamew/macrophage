@@ -1,0 +1,255 @@
+namespace macrophage
+
+test "recipes survive a save and a restart" {
+    let b = Book.first()
+    b.cur = 2
+    b.list[2] = Recipe { form: .Jpg, shrink: 0, size: 50, quality: 65 }
+    let back = Book.load(b.save())
+    assert back.cur == 2 && back.list.len() == 4
+    for i in 0..4u64 { assert back.list[i] == b.list[i] }
+}
+
+test "a damaged settings file gives the starting recipes" {
+    for t in ["", "9\nwebp 1 100 80\n", "0\nbmp 1 100 80\n", "0\nwebp 1 3 80\n", "0\nwebp 1 100\n", "x\nwebp 1 100 80"] {
+        assert Book.load(t).save() == Book.first().save()
+    }
+}
+
+test "labels say what a recipe does" {
+    assert Recipe {}.label() == "Just shrink"
+    assert Recipe { shrink: 0 }.label() == "No change"
+    assert Recipe { form: .Webp, size: 50 }.label() == "WebP, small, 50%"
+    assert Recipe { form: .Jpg, quality: 65 }.label() == "JPG 65"
+}
+
+priv fn sample() -> Vec<u8> fails { image.Error } {
+    let px: Vec<u8> = []
+    for y in 0..80u64 { for x in 0..120u64 { px.push((x * 2).to_u8()); px.push((y * 3).to_u8()); px.push(((x * y) % 256).to_u8()); px.push(255) } }
+    image.png_encode(image.Image { w: 120, h: 80, pixels: move px })?
+}
+
+test "every form, shrink and size comes out readable, at the right size" {
+    let raw = sample()?
+    for f in [Form.Same, Form.Webp, Form.Jpg, Form.Png] {
+        for shrink in 0..3u64 {
+            for size in [100u64, 50] {
+                let m = digest(raw.view_of(), Recipe { form: f, shrink, size })?
+                assert m.ext == (if f == .Same { "png" } else { f.word() })
+                let back = image.decode(m.bytes.view_of(), image.Caps.default())?
+                assert back.w == (120 * size / 100).to_u32() && back.h == (80 * size / 100).to_u32()
+            }
+        }
+    }
+}
+
+test "shrinking never hands back a bigger file, and rubbish is refused" {
+    let raw = sample()?
+    assert digest(raw.view_of(), Recipe {})?.bytes.len() <= raw.len()
+    let bad: [u8; 5] = [1, 2, 3, 4, 5]
+    let refused = try { let _ = digest(bad, Recipe {})?; false } catch { _ => true }
+    assert refused
+}
+
+priv fn until(mut b: Body, ready: Option<bool>, seconds: f32) -> bool {
+    let t: f32 = 0.0
+    while t < seconds { if b.live(0.016, ready) { return true }; t += 0.016 }
+    false
+}
+
+test "a meal waits for the picture, then ends with the result outside the cell" {
+    let b = Body {}
+    b.eat(At { x: 400.0, y: 100.0 })
+    assert !until(mut b, .None, 12.0)
+    assert b.step == .Digest && b.pose.picture == 1
+    assert until(mut b, .Some(true), 4.0)
+    assert b.step == .Rest && b.pose.reach == 0.0 && b.pose.pocket == 0.0
+    assert gap(exit_from(HOME), HOME) > BIG + SMALL
+}
+
+test "a file it cannot read is handed back, not digested" {
+    let b = Body {}
+    b.eat(HOME)
+    assert !until(mut b, .Some(false), 4.2)
+    assert b.step == .Refuse && b.pose.picture == 1 && b.pose.dissolve == 0.0
+    assert until(mut b, .Some(false), 2.0)
+}
+
+test "a label is a one-time choice, anywhere else uses the recipe in use" {
+    for corner in 0..4u64 {
+        let h = home_in(corner)
+        assert pick(label_at(h, 1), h, 4, 2) == 1
+        assert pick(h, h, 4, 2) == 2
+        assert pick(label_at(h, 3), h, 2, 0) == 0
+        // Whatever the corner, nothing hangs off the window.
+        for p in [exit_from(h), door(h), label_at(h, 0), label_at(h, 3)] {
+            assert p.x > SMALL && p.x < W - SMALL && p.y > 16.0 && p.y < H - 16.0
+        }
+    }
+}
+
+test "the cell shader loads, fits its numbers and translates to Metal" {
+    let sh = shader.load_source("cell", CELL)?
+    assert shader.pack_params(sh.schema(), pose_values(Pose {})).len() <= 256
+    let m = sh.msl()?
+    assert m.contains("shader_fs_pm") && m.contains("shader_vs")
+}
+
+test "only new, finished screenshots are eaten, and each once" {
+    let h = Hunt {}
+    h.settle(["Screenshot 1.png", "notes.txt"])
+    assert !h.fresh("Screenshot 1.png") && !h.fresh("report.pdf") && !h.fresh(".Screenshot 2.png")
+    assert h.fresh("Screenshot 2.png")
+    // Still being written: the size moves.
+    assert h.look([Sight { name: "Screenshot 2.png", size: 10 }]).len() == 0
+    assert h.look([Sight { name: "Screenshot 2.png", size: 90 }]).len() == 0
+    assert h.trail.len() == 1
+    let done = h.look([Sight { name: "Screenshot 2.png", size: 90 }])
+    assert done.len() == 1 && done[0] == "Screenshot 2.png" && h.trail.len() == 0
+    // Another app rewrites it or converts it: not food again. A second screen's picture is.
+    assert !h.fresh("Screenshot 2.png") && !h.fresh("Screenshot 2.webp")
+    assert h.fresh("Screenshot 2 (2).png") && h.fresh("Screenshot 21.png")
+    // Nor is anything made from it, by this app or another.
+    assert !h.fresh("Screenshot 2 small.png") && !h.fresh("Screenshot 2-optimised.png")
+    h.own("Holiday small.webp")
+    assert !h.fresh("Holiday small.webp") && h.fresh("Holiday.png")
+}
+
+test "an empty file is not finished, and a file that vanishes is forgotten" {
+    let h = Hunt {}
+    h.settle([])
+    for _ in 0..3u64 { assert h.look([Sight { name: "a.png", size: 0 }]).len() == 0 }
+    assert h.look([]).len() == 0 && h.trail.len() == 0 && h.fresh("a.png")
+}
+
+test "the cell comes out, stays while it is needed and hides again" {
+    let s = Stay {}
+    s.live(0.016, false)
+    assert !s.out
+    s.show(1.0)
+    for _ in 0..600u64 { s.live(0.016, true) }
+    assert s.out && s.fade == 1.0
+    let t: f32 = 0.0
+    while s.out && t < 10.0 { s.live(0.016, false); t += 0.016 }
+    assert !s.out && t > 1.5 && t < 2.2
+}
+
+test "choices survive a restart, and damage changes nothing" {
+    let p = Prefs { auto: false, drag: true, trash: true, beside: true, corner: 3, linger: 0 }
+    assert Prefs.load(p.save()) == p
+    assert Prefs.load("") == Prefs {} && Prefs.load("trash yes\ncorner 9\ntrash 2") == Prefs {}
+}
+
+test "a palette PNG is the same picture, at every depth" {
+    for n in [1u64, 2, 3, 13, 200, 256] {
+        let px: Vec<u8> = []
+        for i in 0..37u64 * 11 { let c = i % n; px.push(c.to_u8()); px.push((c * 7 % 256).to_u8()); px.push(9); px.push(if c == 1 { 0 } else { 255 }) }
+        let img = image.Image { w: 37, h: 11, pixels: move px }
+        let .Some(small) = png_small(img) else { assert false; return }
+        let back = image.decode(small.view_of(), image.Caps.default())?
+        assert back.w == 37 && back.h == 11
+        for i in 0..37u64 * 11 {
+            assert back.pixels[i * 4 + 3] == img.pixels[i * 4 + 3]
+            if img.pixels[i * 4 + 3] != 0 { assert back.pixels[i * 4] == img.pixels[i * 4] && back.pixels[i * 4 + 1] == img.pixels[i * 4 + 1] }
+        }
+    }
+    assert png_small(image.decode(sample()?.view_of(), image.Caps.default())?) is .None
+}
+
+test "a colour profile goes from a PNG into every form and back out" {
+    let icc: Vec<u8> = []
+    for i in 0..537u64 { icc.push((i * 31 % 251).to_u8()) }
+    let phys: Vec<u8> = [0, 0, 22, 37, 0, 0, 22, 37, 1]
+    let raw = with_kept(sample()?, .Png, Kept { icc: icc.clone(), phys: phys.clone() }, 120, 80, false)
+    let k = kept(raw.view_of(), .Png)
+    assert k.icc == icc && k.phys == phys
+    for shrink in [0u64, 1] {
+        let p = digest(raw.view_of(), Recipe { form: .Png, shrink })?
+        assert kept(p.bytes.view_of(), .Png).icc == icc && kept(p.bytes.view_of(), .Png).phys == phys
+        let w = digest(raw.view_of(), Recipe { form: .Webp, shrink })?
+        assert std.bytes.eq(w.bytes.view_of()[12..16], b"VP8X") && image.decode(w.bytes.view_of(), image.Caps.default())?.w == 120
+    }
+    let j = digest(raw.view_of(), Recipe { form: .Jpg })?
+    assert kept(j.bytes.view_of(), .Jpg).icc == icc && image.decode(j.bytes.view_of(), image.Caps.default())?.h == 80
+    // Damaged files give nothing, and do not crash.
+    for cut in [0u64, 9, 40, 60, 90] { let _ = kept(raw.view_of()[0..cut], .Png); let _ = kept(j.bytes.view_of()[0..std.num.min(cut, j.bytes.len())], .Jpg) }
+}
+
+test "the drop leaves the cell round the picture" {
+    let b = Body {}
+    b.eat(At { x: 380.0, y: 110.0 })
+    let seen: u64 = 0
+    for _ in 0..600u64 {
+        if b.live(0.016, .Some(true)) { break }
+        if b.step == .Bud && b.p > 0.0 { seen += 1; assert gap(b.pose.out, b.pose.food) < 0.01 }
+    }
+    assert seen > 20
+}
+
+test "a size limit is kept, by any road, and the shape stays" {
+    let raw = noisy(400, 200)?
+    for f in [Form.Same, Form.Webp, Form.Jpg, Form.Png] {
+        for fit in [5u64, 20, 60] {
+            let m = digest(raw.view_of(), Recipe { form: f, shrink: 0, fit })?
+            assert m.bytes.len() <= fit * 1000
+            let back = image.decode(m.bytes.view_of(), image.Caps.default())?
+            assert back.w <= 400 && std.f32.abs(back.w.to_f32() / back.h.to_f32() - 2.0) < 0.1
+        }
+    }
+    // With room to spare nothing is given up.
+    let easy = Recipe { form: .Png, shrink: 0 }
+    let free = digest(raw.view_of(), easy)?
+    easy.fit = 9000
+    assert digest(raw.view_of(), easy)?.bytes == free.bytes
+}
+
+priv fn noisy(w: u64, h: u64) -> Vec<u8> fails { image.Error } {
+    let px: Vec<u8> = []
+    let n: u64 = 7
+    for _ in 0..w * h { for _ in 0..3u64 { n = (n * 1103515245 + 12345) % 2147483648; px.push((n >> 16 & 255).to_u8()) }; px.push(255) }
+    image.png_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move px })?
+}
+
+priv fn width_of(b: [u8]) -> u64 { try { image.decode(b, image.Caps.default())?.w.to_u64() } catch { _ => 0 } }
+
+test "a width in pixels only shrinks, and 1x halves Retina pictures alone" {
+    let raw = sample()?
+    assert width_of(digest(raw.view_of(), Recipe { form: .Png, size: 9000 })?.bytes.view_of()) == 120
+    assert width_of(digest(raw.view_of(), Recipe { form: .Png, size: 0 })?.bytes.view_of()) == 120
+    let retina = with_kept(sample()?, .Png, Kept { phys: [0, 0, 22, 37, 0, 0, 22, 37, 1] }, 120, 80, false)
+    let m = digest(retina.view_of(), Recipe { form: .Png, size: 0 })?
+    assert width_of(m.bytes.view_of()) == 60 && kept(m.bytes.view_of(), .Png).phys.len() == 0
+    assert width_of(digest(retina.view_of(), Recipe { form: .Webp })?.bytes.view_of()) == 120
+}
+
+test "names follow the pattern and never leave the folder" {
+    assert named("{name}", "Shot 1", "2026-12-30", "09.41.07") == "Shot 1"
+    assert named("{date} at {time} {name}", "Shot", "2026-12-30", "09.41.07") == "2026-12-30 at 09.41.07 Shot"
+    assert named("../{name}", "Shot", "", "") == "Shot" && named("a/b", "Shot", "", "") == "a-b" && named("  ", "Shot", "", "") == "Shot"
+}
+
+test "settings from before the size limit still load" {
+    let b = Book.load("1\nwebp 1 100 80\njpg 1 50 65")
+    assert b.cur == 1 && b.list[1] == Recipe { form: .Jpg, size: 50, quality: 65 }
+    b.list[0] = Recipe { form: .Webp, size: 1280, fit: 500 }
+    assert Book.load(b.save()).list[0] == b.list[0] && b.list[0].label() == "WebP, small, 1280 px, under 500 KB"
+    let p = Prefs { copy: false, skip: 250 }
+    assert Prefs.load(p.save()) == p
+}
+
+test "the card stays on the window, off the cell, and never blows a picture up" {
+    for corner in 0..4u64 {
+        let h = home_in(corner)
+        for s in 0..4u64 {
+            let shape = At { x: [3000.0f32, 400.0, 4000.0, 40.0][s], y: [2000.0f32, 4000.0, 100.0, 30.0][s] }
+            for near in [0.0f32, 0.5, 1.0] {
+                for rows in 1..3u64 {
+                    let c = card(h, shape.x, shape.y, 1.0, near, 4 / rows, rows)
+                    assert c.x >= 0.0 && c.y >= 0.0 && c.x + c.w <= W && c.y + c.h <= H
+                    assert c.y >= h.y + 98.0 || c.y + c.h <= h.y - 98.0
+                    assert c.half * 2.0 <= std.f32.max(shape.x, shape.y) + 0.01
+                    if near == 1.0 { assert c.grid.y + ROW * rows.to_f32() <= c.y + c.h + 0.01 }
+                }
+            }
+        }
+    }
+}

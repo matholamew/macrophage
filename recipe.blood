@@ -1,0 +1,163 @@
+/// What to turn a picture into. Recipes are plain data: the app keeps a list, and any can change.
+namespace macrophage
+
+@derive(Copy, Eq, Show)
+pub enum Form { Same, Webp, Jpg, Png }
+
+/// `shrink`: 0 keeps every colour, 1 keeps 256, 2 keeps 64 (PNG and WebP). `quality` is for JPG only.
+/// `size`: up to 100 is a percentage of the width and height, more is the largest width in pixels, and
+/// 0 brings a Retina picture to normal size. `fit` is the largest result in KB, 0 for no limit.
+@derive(Copy, Eq, Show)
+pub struct Recipe { form: Form = Form.Same, shrink: u64 = 1, size: u64 = 100, quality: u64 = 80, fit: u64 = 0 }
+
+/// The recipes and which one is in use. It stays in use until changed, also after a restart.
+pub struct Book { list: Vec<Recipe>, cur: u64 }
+
+pub const MAX_RECIPES: u64 = 4
+
+pub fn Book.first() -> Book {
+    Book { list: [Recipe { form: .Webp }, Recipe { form: .Same }, Recipe { form: .Jpg }, Recipe { form: .Png, shrink: 0, size: 50 }], cur: 0 }
+}
+
+pub fn Form.word(f: Form) -> str {
+    match f { .Same => "same", .Webp => "webp", .Jpg => "jpg", .Png => "png" }
+}
+
+pub fn Recipe.label(r: Recipe) -> str {
+    let parts: Vec<str> = []
+    match r.form { .Same => (), .Webp => parts.push("WebP"), .Jpg => parts.push("JPG ${r.quality}"), .Png => parts.push("PNG") }
+    if r.form != .Jpg && r.shrink > 0 { parts.push(if r.form == .Same { "Just shrink" } else if r.shrink > 1 { "smallest" } else { "small" }) }
+    if r.size == 0 { parts.push("1x") } else if r.size < 100 { parts.push("${r.size}%") } else if r.size > 100 { parts.push("${r.size} px") }
+    if r.fit > 0 { parts.push("under ${limit_text(r.fit)}") }
+    if parts.len() == 0 { "No change" } else { std.text.join(parts, ", ") }
+}
+
+pub fn Book.save(b: Book) -> str {
+    let out = "${b.cur}\n"
+    for r in b.list { out = "$out${r.form.word()} ${r.shrink} ${r.size} ${r.quality} ${r.fit}\n" }
+    out
+}
+
+pub fn number(s: str, lo: u64, hi: u64) -> Option<u64> {
+    let n: u64 = 0
+    if s.len() == 0 || s.len() > 4 { return .None }
+    for b in std.bytes.of_str(s) {
+        if b < 48 || b > 57 { return .None }
+        n = n * 10 + (b - 48).to_u64()
+    }
+    if n < lo || n > hi { .None } else { .Some(n) }
+}
+
+/// Reads what `save` wrote. Anything unexpected gives the starting recipes.
+pub fn Book.load(text: str) -> Book {
+    let lines = text.trim().split("\n")
+    if lines.len() < 2 || lines.len() > MAX_RECIPES + 1 { return Book.first() }
+    let list: Vec<Recipe> = []
+    for i in 1..lines.len() {
+        let w = lines[i].split(" ")
+        if w.len() != 4 && w.len() != 5 { return Book.first() }
+        let form = if w[0] == "same" { Form.Same } else if w[0] == "webp" { Form.Webp } else if w[0] == "jpg" { Form.Jpg } else if w[0] == "png" { Form.Png } else { return Book.first() }
+        let .Some(shrink) = number(w[1], 0, 2) else { return Book.first() }
+        let .Some(size) = number(w[2], 0, 9999) else { return Book.first() }
+        let .Some(quality) = number(w[3], 30, 100) else { return Book.first() }
+        if size > 0 && size < 10 { return Book.first() }
+        let .Some(fit) = number(if w.len() == 5 { w[4] } else { "0" }, 0, 9999) else { return Book.first() }
+        list.push(Recipe { form, shrink, size, quality, fit })
+    }
+    let .Some(cur) = number(lines[0], 0, list.len() - 1) else { return Book.first() }
+    Book { list: move list, cur }
+}
+
+pub struct Meal { bytes: Vec<u8>, ext: str, w: u64, h: u64 }
+
+priv fn starts(b: [u8], sig: [u8]) -> bool {
+    if b.len() < sig.len() { return false }
+    for i in 0..sig.len() { if b[i] != sig[i] { return false } }
+    true
+}
+
+/// Turns the bytes of a picture into the bytes of the result. Never touches a file.
+pub fn digest(raw: [u8], r: Recipe) -> Meal fails { image.Error } {
+    let png_sig: [u8; 4] = [137, 80, 78, 71]
+    let jpg_sig: [u8; 2] = [255, 216]
+    let webp_sig: [u8; 4] = [82, 73, 70, 70]
+    let was = if starts(raw, jpg_sig) { Form.Jpg } else if starts(raw, webp_sig) { Form.Webp } else if starts(raw, png_sig) { Form.Png } else { Form.Same }
+    let to = if r.form != .Same { r.form } else if was == .Same { Form.Png } else { was }
+    let src = image.decode(raw, image.Caps.default())?
+    let keep = kept(raw, was)
+    let full = src.w.to_u64()
+    let wide = goal(r.size, full, dots(keep))
+    if wide != full { src = narrow(src, wide)? }
+    let limit = if r.fit == 0 { raw.len() + 1_000_000_000 } else { r.fit * 1000 }
+    // First the recipe as it stands, then rougher ones, then fewer pixels, until it fits.
+    let tries: Vec<(u64, u64)> = [(r.shrink, r.quality)]
+    if to == .Jpg { for q in [65u64, 50, 35] { if q < r.quality { tries.push((r.shrink, q)) } } }
+    else { for s in (r.shrink + 1)..3 { tries.push((s, r.quality)) } }
+    let bytes: Vec<u8> = []
+    for t in tries {
+        bytes = pack(src, to, t.0, t.1, keep, wide == full)?
+        // Already as small as it gets: hand back the same picture rather than a bigger one.
+        if to == was && wide == full && bytes.len() >= raw.len() { bytes = raw.to_vec() }
+        if bytes.len() <= limit { return Meal { bytes: move bytes, ext: to.word(), w: src.w.to_u64(), h: src.h.to_u64() } }
+    }
+    let last = tries[tries.len() - 1]
+    let w = wide
+    while bytes.len() > limit && w > 64 {
+        // The size of a picture goes roughly with its area. Aim a little low, and never crawl.
+        let step = std.f32.sqrt(limit.to_f32() / bytes.len().to_f32()) * 0.95
+        w = std.num.max<u64>(64, (w.to_f32() * std.f32.min(0.9, std.f32.max(0.4, step))).to_u64())
+        bytes = pack(narrow(src, w)?, to, last.0, last.1, keep, false)?
+    }
+    Meal { bytes: move bytes, ext: to.word(), w, h: src.h.to_u64() * w / std.num.max<u64>(1, wide) }
+}
+
+/// The width a picture should get.
+priv fn goal(size: u64, full: u64, dpi: u64) -> u64 {
+    let w = if size == 0 { if dpi > 100 { full * 72 / dpi } else { full } } else if size <= 100 { full * size / 100 } else { std.num.min<u64>(size, full) }
+    std.num.max<u64>(1, w)
+}
+
+/// Dots per inch, as a PNG says it. 144 on a Retina screen, 0 when it says nothing.
+priv fn dots(k: Kept) -> u64 {
+    if k.phys.len() != 9 || k.phys[8] != 1 { return 0 }
+    let a = k.phys[0].to_u64() << 24 | k.phys[1].to_u64() << 16 | k.phys[2].to_u64() << 8 | k.phys[3].to_u64()
+    (a * 254 + 5000) / 10000
+}
+
+priv fn narrow(src: image.Image, w: u64) -> image.Image fails { image.Error } {
+    let h = std.num.max<u64>(1, src.h.to_u64() * w / std.num.max<u64>(1, src.w.to_u64()))
+    image.resize(src, w.to_u32(), h.to_u32())?
+}
+
+priv fn pack(img: image.Image, to: Form, shrink: u64, quality: u64, keep: Kept, whole: bool) -> Vec<u8> fails { image.Error } {
+    let k = Kept { icc: keep.icc.clone(), phys: if whole { keep.phys.clone() } else { [] } }
+    if to == .Jpg {
+        return with_kept(image.jpeg_encode(image.flatten_rgba(img, 0xffffff)?, quality.to_u32())?, to, k, img.w, img.h, see_through(img))
+    }
+    if shrink > 0 { return finish(quantize(img, if shrink > 1 { 64 } else { 256 }), to, k)? }
+    finish(img, to, k)?
+}
+
+priv fn finish(img: image.Image, to: Form, k: Kept) -> Vec<u8> fails { image.Error } {
+    let bytes = if to == .Webp { image.webp_encode(img)? } else { image.png_encode(img)? }
+    if to == .Png { if png_small(img) is .Some(p) { if p.len() < bytes.len() { bytes = move p } } }
+    with_kept(move bytes, to, k, img.w, img.h, see_through(img))
+}
+
+priv fn see_through(m: image.Image) -> bool {
+    let px = m.pixels.view_of()
+    for i in 0..px.len() / 4 { if px[i * 4 + 3] != 255 { return true } }
+    false
+}
+
+pub fn size_text(n: u64) -> str {
+    if n >= 1_000_000 { "${n / 1_000_000}.${n % 1_000_000 / 100_000} MB" } else { "${std.num.max<u64>(1, (n + 500) / 1000)} KB" }
+}
+
+pub fn limit_text(kb: u64) -> str { if kb >= 1000 { "${kb / 1000} MB" } else { "$kb KB" } }
+
+/// The name of a result: `pattern` with its parts filled in. `day` is "2026-12-30", `time` "09.41.07".
+pub fn named(pattern: str, name: str, day: str, time: str) -> str {
+    let s = pattern.replace("{name}", name).replace("{date}", day).replace("{time}", time).replace("/", "-").replace(":", ".").trim()
+    if s == "" || s.starts_with(".") { name.clone() } else { s.clone() }
+}

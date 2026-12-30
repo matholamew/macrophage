@@ -1,0 +1,159 @@
+/// What Blood's own picture writers leave out: small PNGs with a palette, and keeping a picture's
+/// colour profile and dots per inch, without which a Mac screenshot changes colour or doubles in size.
+namespace macrophage
+
+pub struct Kept { icc: Vec<u8> = [], phys: Vec<u8> = [] }
+
+priv fn be32(b: [u8], i: u64) -> u64 { b[i].to_u64() << 24 | b[i + 1].to_u64() << 16 | b[i + 2].to_u64() << 8 | b[i + 3].to_u64() }
+priv fn put_be32(mut v: Vec<u8>, n: u64) { for s in [24u64, 16, 8, 0] { v.push((n >> s & 255).to_u8()) } }
+priv fn put_le32(mut v: Vec<u8>, n: u64) { for s in [0u64, 8, 16, 24] { v.push((n >> s & 255).to_u8()) } }
+
+priv fn chunk(mut out: Vec<u8>, name: str, body: [u8]) {
+    put_be32(mut out, body.len())
+    let at = out.len()
+    out.push_bytes(std.bytes.of_str(name).view_of())
+    out.push_bytes(body)
+    let crc = std.hash.crc32(out.view_of()[at..out.len()]).to_u64()
+    put_be32(mut out, crc)
+}
+
+/// Reads the colour profile and dots per inch out of a PNG or JPG. Anything odd is left out.
+pub fn kept(raw: [u8], was: Form) -> Kept {
+    let k = Kept {}
+    if was == .Png {
+        let i: u64 = 8
+        while i + 12 <= raw.len() {
+            let n = be32(raw, i)
+            if n > raw.len() - i - 12 { break }
+            let name = raw[i + 4..i + 8]
+            let body = raw[i + 8..i + 8 + n]
+            if std.bytes.eq(name, b"pHYs") && n == 9 { k.phys = body.to_vec() }
+            if std.bytes.eq(name, b"iCCP") {
+                let z: u64 = 0
+                while z < n && body[z] != 0 { z += 1 }
+                if z + 2 < n {
+                    k.icc = try { std.compress.deflate.inflate_zlib(body[z + 2..n], std.compress.deflate.Options { max_out: 4_000_000 })? } catch { _ => [] }
+                }
+            }
+            if std.bytes.eq(name, b"IDAT") { break }
+            i += 12 + n
+        }
+    } else if was == .Jpg {
+        let i: u64 = 2
+        while i + 4 <= raw.len() && raw[i] == 255 && raw[i + 1] != 218 {
+            let n = raw[i + 2].to_u64() << 8 | raw[i + 3].to_u64()
+            if n < 2 || i + 2 + n > raw.len() { break }
+            if raw[i + 1] == 226 && n > 16 && std.bytes.eq(raw[i + 4..i + 15], b"ICC_PROFILE") { k.icc.push_bytes(raw[i + 18..i + 2 + n]) }
+            i += 2 + n
+        }
+    }
+    k
+}
+
+/// Puts the profile (and, for a PNG at full size, the dots per inch) into a finished picture.
+pub fn with_kept(move bytes: Vec<u8>, to: Form, k: Kept, w: u32, h: u32, clear: bool) -> Vec<u8> {
+    let b = bytes.view_of()
+    let out: Vec<u8> = []
+    if to == .Png {
+        if b.len() < 33 || (k.icc.len() == 0 && k.phys.len() == 0) { return bytes }
+        out.push_bytes(b[0..33])
+        if k.icc.len() > 0 {
+            let body: Vec<u8> = []
+            body.push_bytes(b"icc\x00\x00")
+            body.push_bytes(std.compress.deflate.deflate_zlib_level(k.icc.view_of(), 9).view_of())
+            chunk(mut out, "iCCP", body.view_of())
+        }
+        if k.phys.len() > 0 { chunk(mut out, "pHYs", k.phys.view_of()) }
+        out.push_bytes(b[33..b.len()])
+    } else if to == .Jpg {
+        if k.icc.len() == 0 || k.icc.len() > 65000 { return bytes }
+        out.push_bytes(b"\xff\xd8\xff\xe2")
+        let n = k.icc.len() + 16
+        out.push((n >> 8).to_u8())
+        out.push((n & 255).to_u8())
+        out.push_bytes(b"ICC_PROFILE\x00\x01\x01")
+        out.push_bytes(k.icc.view_of())
+        out.push_bytes(b[2..b.len()])
+    } else {
+        if k.icc.len() == 0 || b.len() < 20 || !std.bytes.eq(b[12..16], b"VP8L") { return bytes }
+        let odd = k.icc.len() & 1
+        out.push_bytes(b"RIFF")
+        put_le32(mut out, 4 + 18 + 8 + k.icc.len() + odd + b.len() - 12)
+        out.push_bytes(b"WEBPVP8X")
+        put_le32(mut out, 10)
+        out.push(if clear { 48 } else { 32 })
+        for _ in 0..3u64 { out.push(0) }
+        for n in [w.to_u64() - 1, h.to_u64() - 1] { for s in [0u64, 8, 16] { out.push((n >> s & 255).to_u8()) } }
+        out.push_bytes(b"ICCP")
+        put_le32(mut out, k.icc.len())
+        out.push_bytes(k.icc.view_of())
+        if odd == 1 { out.push(0) }
+        out.push_bytes(b[12..b.len()])
+    }
+    out
+}
+
+/// A PNG that names each colour once. `.None` when the picture has more than 256 colours.
+pub fn png_small(img: image.Image) -> Option<Vec<u8>> {
+    let px = img.pixels.view_of()
+    let w = img.w.to_u64()
+    let h = img.h.to_u64()
+    let list: Vec<u64> = []
+    // A small open table: colour + 1, and the colour's number.
+    let keys: Vec<u64> = Vec.with_capacity<u64>(1024)
+    let nums: Vec<u64> = Vec.with_capacity<u64>(1024)
+    for _ in 0..1024u64 { keys.push(0); nums.push(0) }
+    let ix: Vec<u8> = Vec.with_capacity<u8>(w * h)
+    let last: u64 = 0
+    let last_n: u8 = 0
+    for i in 0..w * h {
+        let o = i * 4
+        let c = if px[o + 3] == 0 { 0u64 } else { be32(px, o) }
+        if c + 1 != last {
+            let slot = (c * 2654435761 >> 20) & 1023
+            while keys[slot] != 0 && keys[slot] != c + 1 { slot = (slot + 1) & 1023 }
+            if keys[slot] == 0 {
+                if list.len() == 256 { return .None }
+                keys[slot] = c + 1
+                nums[slot] = list.len()
+                list.push(c)
+            }
+            last = c + 1
+            last_n = nums[slot].to_u8()
+        }
+        ix.push(last_n)
+    }
+    let bits: u64 = if list.len() <= 2 { 1 } else if list.len() <= 4 { 2 } else if list.len() <= 16 { 4 } else { 8 }
+    let rows: Vec<u8> = Vec.with_capacity<u8>((w * bits / 8 + 2) * h)
+    for y in 0..h {
+        rows.push(0)
+        let acc: u64 = 0
+        let have: u64 = 0
+        for x in 0..w {
+            acc = acc << bits | ix[y * w + x].to_u64()
+            have += bits
+            if have == 8 { rows.push(acc.to_u8()); acc = 0; have = 0 }
+        }
+        if have > 0 { rows.push((acc << (8 - have)).to_u8()) }
+    }
+    let out: Vec<u8> = []
+    out.push_bytes(b"\x89PNG\x0d\x0a\x1a\x0a")
+    let head: Vec<u8> = []
+    put_be32(mut head, w)
+    put_be32(mut head, h)
+    for v in [bits.to_u8(), 3, 0, 0, 0] { head.push(v) }
+    chunk(mut out, "IHDR", head.view_of())
+    let plte: Vec<u8> = []
+    let trns: Vec<u8> = []
+    let see: u64 = 0
+    for i in 0..list.len() {
+        for s in [24u64, 16, 8] { plte.push((list[i] >> s & 255).to_u8()) }
+        trns.push((list[i] & 255).to_u8())
+        if list[i] & 255 != 255 { see = i + 1 }
+    }
+    chunk(mut out, "PLTE", plte.view_of())
+    if see > 0 { chunk(mut out, "tRNS", trns.view_of()[0..see]) }
+    chunk(mut out, "IDAT", std.compress.deflate.deflate_zlib_level(rows.view_of(), 9).view_of())
+    chunk(mut out, "IEND", b"")
+    .Some(move out)
+}

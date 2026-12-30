@@ -1,0 +1,561 @@
+/// Macrophage: a white blood cell that lives in the menu bar and shrinks and converts pictures.
+///   macrophage                 run it
+///   macrophage --convert FILE  convert FILE with the recipe in use, without a window
+///   macrophage --data DIR ...  keep the settings and results in DIR instead of the usual places
+///   macrophage --watch DIR ... look for screenshots in DIR, for tests
+namespace macrophage
+
+/// The part that talks to the Mac itself (`cell_mac.m`). Linux has a stand-in, for tests.
+extern service Cell {
+    fn attach(host: u64, msl: [u8]) -> i32 = "mg_attach";
+    /// Shows one frame. Bit 0 of the answer: the pointer is on the cell. Bit 1: a button is down.
+    /// The rest: which button beside the picture the pointer is on, counting from 1.
+    fn pose(frame: [u8], params: [u8], food: [f32]) -> i32 = "mg_pose";
+    fn picture(slot: i32, path: [u8]) -> i32 = "mg_picture";
+    fn result(path: [u8]) = "mg_result";
+    fn poll(mut out: [u8]) -> i64 = "mg_poll";
+    fn error(mut out: [u8]) -> i64 = "mg_error";
+    fn frames() -> u64 = "mg_frames";
+    /// The folder where the Mac puts screenshots.
+    fn folder(mut out: [u8]) -> i64 = "mg_folder";
+    /// Sends "stir" whenever something changes in the folder. An empty path stops that.
+    fn watch(path: [u8]) -> i32 = "mg_watch";
+    /// Whether the Mac marked this file as a screenshot, and made it just now.
+    fn shot(path: [u8]) -> i32 = "mg_shot";
+    fn trash(path: [u8]) -> i32 = "mg_trash";
+    fn menu(lines: [u8]) = "mg_menu";
+    fn place(corner: i32) = "mg_place";
+    fn open(path: [u8]) = "mg_open";
+    /// Opening at login: 1 turns it on, 0 off, -1 only asks. Answers 1 when it is on.
+    fn login(on: i32) -> i32 = "mg_login";
+    /// The folder with the typefaces.
+    fn fonts(mut out: [u8]) -> i64 = "mg_fonts";
+    /// Whether to send "drag" when a picture is being dragged in another app.
+    fn drags(on: i32) = "mg_drags";
+    /// Puts the picture in this file on the clipboard.
+    fn copy(path: [u8]) -> i32 = "mg_copy";
+    fn reveal(path: [u8]) = "mg_reveal";
+    /// Takes a file this app put in the Trash back out.
+    fn untrash(path: [u8]) -> i32 = "mg_untrash";
+    /// Asks for a folder. The answer comes as "into PATH".
+    fn choose() = "mg_choose";
+}
+
+@derive(Copy, Eq)
+pub enum Win { Cell, Options }
+
+pub enum Msg { Tick, Look, Close, Use(u64), Shape(Form), Shrink(u64), Size(u64), Quality(u64), Fit(u64), Add, Remove, Choose(Prefs), Tab(u64), Login, Results, Beside(bool), Elsewhere, Name(str) }
+
+struct Job { path: str, into: str, name: str, recipe: Recipe, spot: At, shot: bool }
+/// The buttons beside a finished picture. They show while the pointer is on it.
+@derive(Copy, Eq)
+pub enum Buttons { Away, First, Copied, Recipes }
+
+struct Done { path: str, was: u64, now: u64, why: str, w: u64 = 0, h: u64 = 0 }
+
+struct App {
+    /// Settings live in `dir`, results in `results`.
+    dir: str
+    results: str
+    book: Book
+    prefs: Prefs
+    /// The folder for results that was picked by hand, or nothing for the usual one.
+    into: str = ""
+    pattern: str = "{name}"
+    /// What the picture on show was made from, for undo and for another go.
+    last: Option<Job> = .None
+    buttons: Buttons = Buttons.Away
+    hover: u64 = 0
+    /// How far the finished picture is out of the drop, and how far it has grown under the pointer.
+    hang: f32 = 0.0
+    near: f32 = 0.0
+    /// No screenshots and no drags until then.
+    paused: Option<u64> = .None
+    body: Body
+    look: shader.Shader
+    stay: Stay = Stay {}
+    /// The result has been dragged away, so there is no reason left to stay.
+    taken: bool = false
+    hunt: Hunt = Hunt {}
+    folder: str = ""
+    /// The folder named on the command line, or nothing for the Mac's own.
+    given: str = ""
+    /// Why screenshots cannot be caught, or nothing.
+    blind: str = ""
+    login: bool = false
+    menu: str = ""
+    options: bool = false
+    dragging: bool = false
+    clock: f32 = 0.0
+    scale: f32 = 2.0
+    /// Why something went wrong. Nothing else is ever written on the screen.
+    note: str = ""
+    corner: u64 = 0
+    tab: u64 = 0
+    /// Delete was pressed once. The second press does it.
+    sure: bool = false
+    /// The cell's portrait in the options, once it is on the graphics card.
+    portrait: ui.ImageId = ui.ImageId.none()
+    result: Option<Done> = .None
+    /// Set while a picture is on its way: the outcome once it is known.
+    outcome: Option<bool> = .None
+    queue: Vec<Job> = []
+    eating: Option<Job> = .None
+    sent: bool = false
+    /// Something may have changed in the screenshot folder.
+    look_now: bool = false
+    changed: bool = false
+    quit: bool = false
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, Cell } {
+        let args = std.os.args()
+        let home = try { std.os.env("HOME")? } catch { _ => return say("macrophage: no home folder", 2) }
+        let dir = "$home/Library/Application Support/Macrophage"
+        let results = "$home/Pictures/Macrophage"
+        let file = ""
+        let given = ""
+        let i: u64 = 0
+        while i < args.len() {
+            if args[i] == "--data" && i + 1 < args.len() { dir = args[i + 1].clone(); results = "$dir/results"; i += 1 }
+            else if args[i] == "--watch" && i + 1 < args.len() { given = args[i + 1].clone(); i += 1 }
+            else if args[i] == "--convert" && i + 1 < args.len() { file = args[i + 1].clone(); i += 1 }
+            i += 1
+        }
+        let first = false
+        let book = try { Book.load(std.sys.Fs.read_text("$dir/settings.txt")?) } catch { _ => { first = true; Book.first() } }
+        let prefs = try { Prefs.load(std.sys.Fs.read_text("$dir/choices.txt")?) } catch { _ => Prefs {} }
+        if file != "" {
+            let d = convert(Job { path: file, into: results, name: stem(base(file)), recipe: book.list[book.cur], spot: HOME, shot: false })
+            return if d.why == "" { say("${d.path}: ${size_text(d.now)}, was ${size_text(d.was)}", 0) } else { say(d.why, 1) }
+        }
+        let words = try { std.sys.Fs.read_text("$dir/results.txt")?.split("\n") } catch { _ => [] }
+        let look = try { shader.load_source("cell", CELL)? } catch { e => return say("shader: $e", 1) }
+        let a = App { dir, results, book: move book, prefs, into: if words.len() > 1 { words[0].clone() } else { "" }, pattern: if words.len() > 1 && words[1] != "" { words[1].clone() } else { "{name}" }, body: Body {}, look: move look, given, changed: first }
+        if first {
+            a.stay.show(7.0)
+        }
+        run(move a)
+    }
+}
+
+fn say(text: str, code: u8) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+    code
+}
+
+/// Reads the file, converts it, and writes the result under a name that is not taken. The original is only read.
+fn convert(j: Job) -> Done needs { std.sys.Fs } {
+    try {
+        let raw = std.sys.Fs.read(j.path)?
+        let meal = digest(raw.view_of(), j.recipe)?
+        std.sys.Fs.make_dir_all(j.into)?
+        let name = j.name.clone()
+        let out = "${j.into}/$name.${meal.ext}"
+        let n: u64 = 1
+        while std.sys.Fs.exists(out)? { out = "${j.into}/$name ${if n == 1 { "small" } else { "small $n" }}.${meal.ext}"; n += 1 }
+        std.sys.Fs.write(out, meal.bytes)?
+        Done { path: out, was: raw.len(), now: meal.bytes.len(), why: "", w: meal.w, h: meal.h }
+    } catch {
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Done { path: "", was: 0, now: 0, why: "can't read that kind of file" }
+        _ => Done { path: "", was: 0, now: 0, why: "can't open that file, or save the result" }
+    }
+}
+
+fn run(move a: App) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, Cell } {
+    let jobs = std.sync.Channel.new<Job>(4)
+    let done = std.sync.Channel.new<Done>(4)
+    let code: u8 = 0
+    scope {
+        // Converting happens beside the drawing, so the cell never freezes on a big picture.
+        let worker = fork { work(jobs, done) }
+        code = window(mut a, jobs, done)
+        jobs.close()
+        worker.join_ok()
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move done)
+    code
+}
+
+/// Sleeps until there is a picture to convert. Ends when the window goes.
+fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { std.sys.Fs } {
+    loop {
+        let j = try { jobs.recv()? } catch { _ => return }
+        let _ = done.try_send(convert(j))
+    }
+}
+
+fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, ui.WindowHost, Cell } {
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    r.set_quit_policy(.Explicit)
+    let fonts = text_from { mut o => Cell.fonts(mut o) }
+    r.font(TYPE, "$fonts/OpenMono-Regular.ttf")
+    r.font(TYPE_BOLD, "$fonts/OpenMono-Bold.ttf")
+    r.font(NAME, "$fonts/Anton.ttf")
+    let ready = false
+    let shown = false
+    let last = std.sys.Clock.now()
+    // With nothing to do this waits inside `next` for the Mac to say something. There is no clock
+    // then, except a look at the folder once a minute in case a message was missed.
+    while r.next(
+        mut a,
+        { a, mut sh =>
+            sh.window_with(.Cell, "Macrophage", ui.app.WindowSpec { kind: .OverlayHud { size: ui.Size { w: W, h: H }, level: .Floating, visible: a.stay.out } })
+            // Two open windows make Blood look around 60 times a second, so this one exists only while it is used.
+            if a.options { sh.window_with(.Options, "Macrophage settings", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: OPTIONS_W, h: OPTIONS_H }, close: .Hide } }) }
+            sh.on_close(.Close)
+            if a.stay.out { sh.every("tick", std.time.millis(if a.eating is .Some(_) || a.dragging || a.moving() { 16 } else { 33 }), Msg.Tick) }
+            let stand_in = std.os.target_os() == 0u8
+            sh.every("look", std.time.millis(if a.hunt.trail.len() > 0 { 400 } else if stand_in { 250 } else { 60_000 }), Msg.Look)
+        },
+        { id, a, mut v => if id == .Cell { cell_view(a, mut v) } else { options_view(a, mut v) } },
+        { mut a, move msg, mut _cmds => a.on(msg) },
+    ) {
+        if !ready {
+            if r.has_open_error(.Cell) { return say("macrophage: could not open the window", 2) }
+            if !r.is_open(.Cell) { continue }
+            let msl = try { a.look.msl()? } catch { e => return say("shader: $e", 1) }
+            if Cell.attach(r.window_handle(.Cell), std.bytes.of_str(msl).view_of()) != 0 { return say("cell: ${trouble()}", 1) }
+            a.login = Cell.login(-1) == 1
+            Cell.drags(if a.prefs.drag { 1 } else { 0 })
+            a.refold()
+            ready = true
+            say("ready", 0)
+        }
+        // Before anything can start a meal, so that the first one is already in the right corner.
+        if a.body.step == .Rest && a.corner != a.prefs.corner { a.corner = a.prefs.corner; a.body.settle(home_in(a.corner)); Cell.place(a.corner.to_i32()) }
+        while next_event() is .Some(e) { a.event(e); r.invalidate_all() }
+        if !a.options { a.portrait = ui.ImageId.none() } else if a.portrait.is_none() && r.is_open(.Options) {
+            if portrait("$fonts/cell.png") is .Some(p) {
+                let id = ui.ImageId.none()
+                let _ = r.with_window(.Options) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
+                a.portrait = id
+            }
+            r.invalidate_all()
+        }
+        if a.quit { r.request_quit() }
+        a.hunting()
+        if done.try_recv() is .Ok(d) { a.finish(move d) }
+        a.next_meal()
+        if a.eating is .Some(j) {
+            if !a.sent { a.sent = jobs.try_send(j.again(j.recipe, j.spot)) is .Ok(_) }
+        }
+        let now = std.sys.Clock.now()
+        let dt = std.f32.min(0.05, (now - last).to_f32() / 1.0e9)
+        last = now
+        if a.stay.out {
+            if !shown { Cell.place(a.corner.to_i32()); say("shown", 0) }
+            if r.window(.Cell) is .Some(w) { a.scale = w.scale }
+            a.live(dt)
+        }
+        if shown && !a.stay.out {
+            // The finished picture leaves the screen with the cell. The saved file stays where it is.
+            a.forget()
+            a.note = ""
+            Cell.result(std.bytes.of_str("").view_of())
+            say("hidden after ${Cell.frames()} frames", 0) }
+        shown = a.stay.out
+        let menu = a.menu_text()
+        if menu != a.menu { Cell.menu(std.bytes.of_str(menu).view_of()); a.menu = menu }
+        if a.changed {
+            a.changed = false
+            try {
+                std.sys.Fs.make_dir_all(a.dir)?
+                std.sys.Fs.write("${a.dir}/settings.txt", std.bytes.of_str(a.book.save()))?
+                std.sys.Fs.write("${a.dir}/results.txt", std.bytes.of_str("${a.into}\n${a.pattern}\n"))?
+                std.sys.Fs.write("${a.dir}/choices.txt", std.bytes.of_str(a.prefs.save()))?
+            } catch { _ => { a.note = "can't save the settings"; a.stay.show(4.0) } }
+        }
+    }
+    0
+}
+
+fn portrait(path: str) -> Option<image.Image> needs { std.sys.Fs } {
+    try { .Some(image.decode(std.sys.Fs.read(path)?.view_of(), image.Caps.default())?) } catch { _ => .None }
+}
+
+fn text_from(ask: (mut [u8]) -> i64) -> str {
+    let b: buf<u8> = std.buf.filled<u8>(4096, 0)
+    let n = ask(mut std.buf.slice_mut<u8>(mut b, 0, 4096))
+    if n <= 0 { "" } else { std.buf.slice<u8>(b, 0, n.to_u64()).to_vec().into_str_lossy() }
+}
+
+fn trouble() -> str needs { Cell } { text_from { mut o => Cell.error(mut o) } }
+
+fn next_event() -> Option<str> needs { Cell } {
+    let e = text_from { mut o => Cell.poll(mut o) }
+    if e == "" { .None } else { .Some(e) }
+}
+
+fn App.event(mut a: App, e: str) needs { std.sys.Clock, Cell } {
+    let w = e.splitn(" ", 4)
+    let spot = a.body.home
+    if w.len() > 2 { spot = At { x: whole(w[1]), y: whole(w[2]) } }
+    if w[0] == "over" { a.dragging = true; if a.eating is .None { a.body.scent = .Some(spot) } }
+    else if w[0] == "out" { a.body.scent = .None }
+    else if w[0] == "tap" { a.press() }
+    else if w[0] == "dismiss" { Cell.result(std.bytes.of_str("").view_of()); a.forget(); a.stay.left = 0.8 }
+    else if w[0] == "into" && w.len() > 1 { a.into = e[5..e.len()].clone(); a.prefs.beside = false; a.changed = true }
+    // The rest of the time the cell is on its way before the file is anywhere near it.
+    else if w[0] == "drag" && a.paused is .None { a.dragging = true; a.note = ""; a.stay.show(1.0) }
+    else if w[0] == "stir" { a.look_now = true }
+    else if w[0] == "options" { a.options = !a.options }
+    else if w[0] == "gone" { a.note = "that file is gone"; a.stay.show(4.0) }
+    else if w[0] == "taken" { a.stay.left = 1.5; a.taken = true }
+    else if w[0] == "drop" && w.len() == 4 {
+        a.body.scent = .None
+        let k = if a.eating is .None { pick(spot, a.body.home, a.book.list.len(), a.book.cur) } else { a.book.cur }
+        a.order(w[3], k, spot, false)
+    } else if w[0] == "menu" && w.len() > 1 { a.chosen(w[1]) }
+}
+
+fn App.chosen(mut a: App, id: str) needs { std.sys.Clock, Cell } {
+    if id == "auto" { let p = a.prefs; p.auto = !p.auto; a.choose(p) }
+    else if id == "drag" { let p = a.prefs; p.drag = !p.drag; a.choose(p) }
+    else if id == "pause" { a.pause() }
+    else if id == "options" { a.options = true }
+    else if id == "show" { a.stay.show(12.0) }
+    else if id == "results" { Cell.open(std.bytes.of_str(if a.into == "" { a.results } else { a.into }).view_of()) }
+    else if id == "login" { a.login = Cell.login(if a.login { 0 } else { 1 }) == 1 }
+    else if id == "quit" { a.quit = true }
+    else if id.starts_with("use") { a.book.cur = std.num.min<u64>(whole(id[3..id.len()]).to_u64(), a.book.list.len() - 1); a.changed = true }
+}
+
+/// Lines of "id, tab, 1 if ticked, tab, words". A dash is a dividing line, no id means words only.
+fn App.menu_text(a: App) -> str {
+    let trouble = if a.prefs.auto && a.blind != "" { "\t0\t${a.blind}\n-\n" } else { "" }
+    let out = "${trouble}auto\t${bit(a.prefs.auto)}\tcatch new screenshots\ndrag\t${bit(a.prefs.drag)}\tcome out when i drag a picture\n-\n\t0\tturn pictures into\n"
+    for i in 0..a.book.list.len() { out = "${out}use$i\t${bit(i == a.book.cur)}\t${a.book.list[i].label().lower()}\n" }
+    "${out}-\noptions\t0\tsettings…\nshow\t0\tshow the cell\nresults\t0\topen the results folder\npause\t${bit(a.paused is .Some(_))}\tpause for an hour\n-\nlogin\t${bit(a.login)}\topen at login\nquit\t0\tquit macrophage"
+}
+
+fn whole(s: str) -> f32 { try { s.parse_u64()?.to_f32() } catch { _ => 0.0 } }
+
+fn App.order(mut a: App, path: str, k: u64, spot: At, shot: bool) needs { std.sys.Clock } {
+    let usual = if a.into == "" { a.results.clone() } else { a.into.clone() }
+    let into = if a.prefs.beside { try { std.path.parent(path)?.clone() } catch { _ => usual } } else { usual }
+    let (day, time) = stamp_now()
+    let name = named(a.pattern, stem(base(path)), day, time)
+    a.queue.push(Job { path: path.clone(), into, name, recipe: a.book.list[k], spot, shot })
+    a.stay.show(2.0)
+}
+
+/// The same picture once more, with another recipe.
+fn Job.again(j: Job, recipe: Recipe, spot: At) -> Job { Job { path: j.path.clone(), into: j.into.clone(), name: j.name.clone(), recipe, spot, shot: j.shot } }
+
+fn stamp_now() -> (str, str) needs { std.sys.Clock } {
+    // "2026-12-30T09:41:07"
+    let t = try { std.time.format_datetime_utc(std.time.local(std.sys.Clock.wall())?) } catch { _ => return ("", "") }
+    (t[0..10].clone(), t[11..19].clone().replace(":", ".").clone())
+}
+
+/// Whether the finished picture is on its way somewhere.
+fn App.moving(a: App) -> bool { a.outcome is .Some(true) && (a.hang < 1.0 || (a.near > 0.0 && a.near < 1.0) || (a.near == 0.0 && a.buttons != .Away)) }
+
+priv fn soft(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
+
+pub fn App.shown_card(a: App) -> Card {
+    let (w, h) = if a.result is .Some(d) { (d.w.to_f32(), d.h.to_f32()) } else { (1.0f32, 1.0f32) }
+    // Recipe names are long: two to a row.
+    let cols: u64 = if a.buttons == .Recipes { 2 } else { 4 }
+    let n = a.button_words().len()
+    card(a.body.home, w, h, soft(a.hang), soft(a.near), cols, std.num.max<u64>(1, (n + cols - 1) / cols))
+}
+
+/// The size of the finished picture's file, before and after.
+pub fn App.sizes(a: App) -> str { if a.result is .Some(d) { "${size_text(d.now)}, was ${size_text(d.was)}".lower() } else { "" } }
+
+fn App.forget(mut a: App) { a.result = .None; a.outcome = .None; a.last = .None; a.buttons = .Away }
+
+/// Stops for an hour, or carries on. What was put in the folder meanwhile stays uneaten.
+fn App.pause(mut a: App) needs { std.sys.Clock, Cell } {
+    if a.paused is .Some(_) { a.paused = .None; a.hunt.ready = false; a.look_now = true } else { a.paused = .Some(std.sys.Clock.now() + 3_600_000_000_000) }
+}
+
+/// What the buttons beside a finished picture say.
+pub fn App.button_words(a: App) -> Vec<str> {
+    match a.buttons {
+        .Away => []
+        .First => ["copy", "show in finder", "redo as...", "undo"]
+        .Copied => ["copied", "show in finder", "redo as...", "undo"]
+        .Recipes => { let out: Vec<str> = []; for r in a.book.list { out.push(r.label().lower()) }; out }
+    }
+}
+
+fn App.press(mut a: App) needs { Cell } {
+    if a.hover == 0 { return }
+    let k = a.hover - 1
+    let path = if a.result is .Some(d) { d.path.clone() } else { return }
+    let bytes = std.bytes.of_str(path)
+    if a.buttons == .Recipes {
+        if k >= a.book.list.len() { return }
+        let j = if a.last is .Some(j) { j.again(a.book.list[k], exit_from(a.body.home)) } else { return }
+        if a.undo(path) { a.queue.push(move j); a.stay.show(2.0) }
+    } else if k == 0 { if Cell.copy(bytes.view_of()) == 0 { a.buttons = .Copied } }
+    else if k == 1 { Cell.reveal(bytes.view_of()) }
+    else if k == 2 { a.buttons = .Recipes }
+    else if a.undo(path) { a.stay.left = 1.5 }
+}
+
+/// The result goes to the Trash. The original comes back out of it, if it was put there.
+/// If the original cannot be brought back, the result stays, and this gives false.
+fn App.undo(mut a: App, path: str) -> bool needs { Cell } {
+    let back = if a.last is .Some(j) { Cell.untrash(std.bytes.of_str(j.path).view_of()) == 0 } else { false }
+    if !back { a.note = "the original is gone"; a.stay.show(4.0); return false }
+    let _ = Cell.trash(std.bytes.of_str(path).view_of())
+    Cell.result(std.bytes.of_str("").view_of())
+    a.forget()
+    true
+}
+
+fn App.next_meal(mut a: App) needs { Cell } {
+    if a.eating is .Some(_) || a.queue.len() == 0 { return }
+    let j = try { a.queue.remove(0)? } catch { _ => return }
+    let _ = Cell.picture(1, std.bytes.of_str(j.path).view_of())
+    Cell.result(std.bytes.of_str("").view_of())
+    a.forget()
+    a.sent = false
+    a.taken = false
+    a.note = ""
+    a.body.eat(j.spot)
+    a.eating = .Some(move j)
+}
+
+fn App.finish(mut a: App, move d: Done) needs { Cell } {
+    a.outcome = .Some(d.why == "")
+    if d.why == "" {
+        a.hunt.own(base(d.path))
+        let _ = Cell.picture(2, std.bytes.of_str(d.path).view_of())
+        if a.prefs.copy { let _ = Cell.copy(std.bytes.of_str(d.path).view_of()) }
+        if a.eating is .Some(j) {
+            a.last = .Some(j.again(j.recipe, j.spot))
+            // Only a screenshot the cell caught by itself, only when asked to, and only once the result is written.
+            if j.shot && a.prefs.trash && j.path != d.path { let _ = Cell.trash(std.bytes.of_str(j.path).view_of()) }
+        }
+    } else { a.note = d.why.clone() }
+    a.result = .Some(move d)
+}
+
+fn App.live(mut a: App, dt: f32) needs { Cell } {
+    a.clock += dt
+    // With more pictures waiting, the cell eats faster.
+    if a.body.live(if a.queue.len() > 0 { dt * 2.5 } else { dt }, a.outcome) {
+        a.eating = .None
+        a.stay.show(if a.outcome is .Some(true) { std.num.max(a.prefs.linger, 2).to_f32() } else { 5.0 })
+        if a.result is .Some(d) {
+            if d.why == "" {
+                Cell.result(std.bytes.of_str(d.path).view_of())
+            }
+        }
+    }
+    let s = a.body.pose
+    let resting = a.eating is .None && a.outcome is .Some(true)
+    a.hang = if resting { std.f32.min(1.0, a.hang + dt * 3.0) } else { 0.0 }
+    a.near = if resting && a.buttons != .Away { std.f32.min(1.0, a.near + dt * 6.0) } else { std.f32.max(0.0, a.near - dt * 6.0) }
+    let c = a.shown_card()
+    let food = if resting { c.pic } else { s.food }
+    let half = if resting { c.half } else { s.small * 0.8 }
+    let pic: f32 = if resting { 2.0 } else { s.picture.to_f32() }
+    let grid = if resting && a.near > 0.6 { c.rows.to_f32() * ROW } else { 0.0 }
+    let hands = Cell.pose(
+        shader.pack_frame(shader.frame_values((W * a.scale).to_u64(), (H * a.scale).to_u64(), a.clock, a.scale, 0.0, 0.0, 0.0)).view_of(),
+        shader.pack_params(a.look.schema(), pose_values(s)).view_of(),
+        [food.x, food.y, half, s.dissolve, a.clock, pic, s.cell.x, s.cell.y, BIG, a.stay.fade, c.grid.x, c.grid.y, c.wide, grid, c.cols.to_f32(), c.rows.to_f32(), c.x, c.y, c.w, if resting { c.h } else { 0.0 }],
+    )
+    a.hover = (hands >> 2).to_u64()
+    if !resting || hands & 1 == 0 { a.buttons = .Away } else if a.buttons == .Away { a.buttons = .First }
+    if hands & 2 == 0 { a.dragging = false; a.body.scent = .None }
+    let keep = resting && a.prefs.linger == 0 && !a.taken
+    a.stay.live(dt, a.eating is .Some(_) || a.dragging || keep || hands & 1 == 1)
+}
+
+fn base(p: str) -> str { try { std.path.file_name(p)? } catch { _ => p.clone() } }
+
+priv fn two(p: At) -> shader.V { shader.vf(2, p.x, p.y, 0.0, 0.0) }
+
+pub fn pose_values(s: Pose) -> Vec<shader.V> {
+    [two(s.cell), two(s.food), two(s.out), two(s.nuc), shader.vf1(BIG), shader.vf1(s.reach), shader.vf1(s.shut), shader.vf1(s.small), shader.vf1(s.pocket), shader.vf1(s.bud)]
+}
+
+/// Finds the screenshot folder again and starts watching it. What is in it now is left alone.
+fn App.refold(mut a: App) needs { std.sys.Fs, Cell } {
+    a.hunt.ready = false
+    a.hunt.trail = []
+    if !a.prefs.auto { let _ = Cell.watch(std.bytes.of_str("").view_of()); return }
+    a.folder = a.where_to_look()
+    let names = try { names_in(a.folder)? } catch { _ => { a.blind = "can't look in ${base(a.folder)}: allow it in System Settings, Privacy"; return } }
+    if Cell.watch(std.bytes.of_str(a.folder).view_of()) != 0 { a.blind = "can't watch ${base(a.folder)}"; return }
+    a.blind = ""
+    a.hunt.settle(names)
+}
+
+fn App.where_to_look(a: App) -> str needs { Cell } { if a.given != "" { a.given.clone() } else { text_from { mut o => Cell.folder(mut o) } } }
+
+fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? { out.push(e.name.clone()) }
+    out
+}
+
+/// Looks for new screenshots, but only when something stirred in the folder.
+fn App.hunting(mut a: App) needs { std.sys.Fs, std.sys.Clock, Cell } {
+    if !a.look_now { return }
+    a.look_now = false
+    if a.paused is .Some(t) {
+        if std.sys.Clock.now() < t { return }
+        a.pause()
+    }
+    if !a.prefs.auto { if a.hunt.ready { a.refold() }; return }
+    let folder = a.where_to_look()
+    if !a.hunt.ready || folder != a.folder { a.refold(); return }
+    let sights: Vec<Sight> = []
+    let names = try { names_in(a.folder)? } catch { _ => { a.refold(); return } }
+    for n in names {
+        if !a.hunt.fresh(n) { continue }
+        let path = "${a.folder}/$n"
+        if Cell.shot(std.bytes.of_str(path).view_of()) != 1 { continue }
+        let size = try { std.sys.Fs.stat(path)?.len } catch { _ => continue }
+        if size > 0 && size < a.prefs.skip * 1000 { continue }
+        sights.push(Sight { name: n.clone(), size })
+    }
+    for n in a.hunt.look(sights) { a.order("${a.folder}/$n", a.book.cur, door(a.body.home), true) }
+}
+
+fn App.choose(mut a: App, p: Prefs) needs { Cell } {
+    if p.drag != a.prefs.drag { Cell.drags(if p.drag { 1 } else { 0 }) }
+    if p.auto != a.prefs.auto { a.look_now = true }
+    if p.corner != a.prefs.corner { a.stay.show(3.0) }
+    a.prefs = p
+    a.changed = true
+}
+
+fn App.on(mut a: App, move msg: Msg) needs { std.sys.Clock, Cell } {
+    let c = a.book.cur
+    if msg is .Tick || msg is .Look { if msg is .Look { a.look_now = true }; return }
+    let sure = a.sure
+    a.sure = false
+    match move msg {
+        .Tick => return
+        .Look => { a.look_now = true; return }
+        .Close => { a.options = false; return }
+        .Tab(i) => { a.tab = i; return }
+        .Login => { a.chosen("login"); return }
+        .Results => { a.chosen("results"); return }
+        .Beside(on) => { a.prefs.beside = on; if !on { a.into = "" } }
+        .Elsewhere => { Cell.choose(); return }
+        .Name(s) => { a.pattern = s.split("\n")[0].clone() }
+        .Choose(p) => { a.choose(p) }
+        .Use(i) => { a.book.cur = i }
+        .Shape(f) => { a.book.list[c].form = f }
+        .Shrink(n) => { a.book.list[c].shrink = n }
+        .Size(n) => { a.book.list[c].size = n }
+        .Quality(n) => { a.book.list[c].quality = n }
+        .Fit(n) => { a.book.list[c].fit = n }
+        .Add => { if a.book.list.len() < MAX_RECIPES { a.book.list.push(Recipe {}); a.book.cur = a.book.list.len() - 1 } }
+        .Remove => { if !sure { a.sure = true; return }; if a.book.list.len() > 1 { try { let _ = a.book.list.remove(c)? } catch { _ => () }; a.book.cur = 0 } }
+    }
+    a.changed = true
+}

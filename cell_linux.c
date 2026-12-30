@@ -130,6 +130,13 @@ static xcb_window_t find_labels(void) {
     return found;
 }
 
+// Blood's window takes the mouse on Linux, whatever it is told. X11 gives a drag to the window in
+// front, but Ubuntu's own desktop gives it to this one, which knows nothing about files. It would
+// also block what is under the empty parts.
+static void deafen_labels(void) {
+    if (g_labels) xcb_shape_rectangles(g_x, XCB_SHAPE_SO_SET, XCB_SHAPE_SK_INPUT, XCB_CLIP_ORDERING_UNSORTED, g_labels, 0, 0, 0, NULL);
+}
+
 // The part of the screen under the pointer that the desktop leaves free.
 static void free_area(int *x, int *y, int *w, int *h) {
     xcb_query_pointer_reply_t *p = xcb_query_pointer_reply(g_x, xcb_query_pointer(g_x, g_screen->root), NULL);
@@ -396,7 +403,14 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
     pthread_mutex_unlock(&g_mu);
     if (since && !down) {
         // On Wayland an X11 program only sees the mouse button while the pointer is on its own windows.
-        if (g_wayland) down = now_ms() - since < 8000;
+        // Nor does it hear of the end of a drag, so ask now and then what is on offer: there is no
+        // answer once it is over.
+        if (g_wayland) {
+            static uint64_t asked;
+            uint64_t now = now_ms();
+            if (now - asked > 500) { asked = now; xcb_convert_selection(g_x, g_win, g_atom[A_DND], g_atom[A_TARGETS], g_atom[A_TARGETS], XCB_CURRENT_TIME); }
+            down = now - since < 5000;
+        }
         else {
             xcb_query_pointer_reply_t *p = xcb_query_pointer_reply(g_x, xcb_query_pointer(g_x, g_screen->root), NULL);
             down = p && p->mask & XCB_BUTTON_MASK_1;
@@ -404,7 +418,7 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
         }
         if (!down) { pthread_mutex_lock(&g_mu); g_drag_since = 0; pthread_mutex_unlock(&g_mu); }
     }
-    if (!g_labels) { g_labels = find_labels(); place = true; }
+    if (!g_labels) { g_labels = find_labels(); place = true; deafen_labels(); }
     if (place || !g_mapped) move_to(x, y);
     listen_where(down, cell, card);
     draw(frame, fn, params, pn, food);
@@ -416,7 +430,7 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
     }
     if (!g_mapped) { xcb_map_window(g_x, g_win); g_mapped = true; g_raise = 12; }
     // Blood shows its window about now too, and the cell belongs in front of it.
-    if (g_raise > 0) { g_raise--; uint32_t v = XCB_STACK_MODE_ABOVE; xcb_configure_window(g_x, g_win, XCB_CONFIG_WINDOW_STACK_MODE, &v); }
+    if (g_raise > 0) { g_raise--; uint32_t v = XCB_STACK_MODE_ABOVE; xcb_configure_window(g_x, g_win, XCB_CONFIG_WINDOW_STACK_MODE, &v); deafen_labels(); }
     xcb_flush(g_x);
     // Waiting for the answers above may have put events in the queue with nothing to announce them.
     uint64_t one = 1;
@@ -564,7 +578,7 @@ static void tell(xcb_window_t to, int what, uint32_t a, uint32_t b, uint32_t c, 
 
 // Files coming in.
 static xcb_window_t g_source;
-static bool g_source_files;
+static bool g_source_files, g_landing;   // what is being dragged on to the cell; and it was let go
 static int g_drop_x, g_drop_y;
 static uint32_t g_drop_time;
 static void to_points(int rx, int ry, int *x, int *y) { pthread_mutex_lock(&g_mu); *x = MAX(0, (int)((float)(rx - g_px) / g_scale)); *y = MAX(0, (int)((float)(ry - g_py) / g_scale)); pthread_mutex_unlock(&g_mu); }
@@ -992,14 +1006,18 @@ static void button_up(xcb_button_release_event_t *b) {
 
 static void message(xcb_client_message_event_t *m) {
     uint32_t *d = m->data.data32;
-    if (m->type == g_atom[A_ENTER]) { g_source = d[0]; g_source_files = g_source != g_win && offers_files(m); }
+    if (m->type == g_atom[A_ENTER]) { g_landing = false; g_source = d[0]; g_source_files = g_source != g_win && offers_files(m); }
     else if (m->type == g_atom[A_POSITION] && d[0] == g_source) {
         to_points((int16_t)(d[2] >> 16), (int16_t)(d[2] & 0xffff), &g_drop_x, &g_drop_y);
         tell(g_source, A_STATUS, g_source_files ? 3 : 0, 0, 0, g_source_files ? g_atom[A_COPY] : 0);
         if (g_source_files) { set_over(true); post(fmt("over %d %d", g_drop_x, g_drop_y)); }
-    } else if (m->type == g_atom[A_LEAVE] && d[0] == g_source) { set_over(false); post(strdup("out")); g_source = 0; }
+    // Ubuntu's desktop also says this right after a drop, when the file is still on its way.
+    } else if (m->type == g_atom[A_LEAVE] && d[0] == g_source) {
+        if (g_landing) return;
+        set_over(false); post(strdup("out")); g_source = 0; }
     else if (m->type == g_atom[A_DROP] && d[0] == g_source) {
         g_drop_time = d[2];
+        g_landing = g_source_files;
         if (g_source_files) xcb_convert_selection(g_x, g_win, g_atom[A_DND], g_atom[A_URIS], g_atom[A_PROP], g_drop_time);
         else tell(g_source, A_FINISHED, 0, 0, 0, 0);
     } else if (m->type == g_atom[A_STATUS] && g_out.going && d[0] == g_out.to) g_out.sure = d[1] & 1;
@@ -1009,7 +1027,12 @@ static void message(xcb_client_message_event_t *m) {
 static void selection(xcb_selection_notify_event_t *s) {
     if (s->selection != g_atom[A_DND]) return;
     xcb_get_property_reply_t *r = s->property ? prop(g_win, s->property, true) : NULL;
-    if (s->property == g_atom[A_PROP2]) {
+    if (s->target == g_atom[A_TARGETS]) {
+        // Is a drag in another app still going?
+        pthread_mutex_lock(&g_mu);
+        if (g_drag_since) g_drag_since = r && r->value_len ? now_ms() : 0;
+        pthread_mutex_unlock(&g_mu);
+    } else if (s->property == g_atom[A_PROP2]) {
         // Only a look at what is being dragged in another app, to come out for pictures alone.
         bool yes = false;
         each_file(r, any_picture, &yes);
@@ -1020,6 +1043,7 @@ static void selection(xcb_selection_notify_event_t *s) {
         set_over(false);
         if (!n) post(strdup("out"));
         g_source = 0;
+        g_landing = false;
     }
     free(r);
 }

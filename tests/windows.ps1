@@ -177,6 +177,36 @@ Check "and close" (Close-Settings); Start-Sleep 1; Shoot "12-closed"
 [Desk]::PostMessage((Cell).H, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 Check "it quits" ($app.WaitForExit(6000))
 
+# As a person opens it, with nowhere to write to: no console window may come with it
+$b = [IO.File]::ReadAllBytes($exe)
+$kind = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 92)
+Check "the program is built without a console" ($kind -eq 2) "subsystem $kind"
+$app = (New-Object -ComObject WScript.Shell).Exec("cmd /c start `"`" `"$exe`""); $app = $null
+Check "it starts from cmd's start, as from Explorer" (Wait-For 20 { $script:app = Get-Process Macrophage -ErrorAction SilentlyContinue | Select-Object -First 1; $app -and (Cell) })
+$null = $app.Handle; Start-Sleep 3
+$held = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id)" | ForEach-Object Name)
+Check "no console belongs to it" ($held -notcontains "conhost.exe" -and $held -notcontains "OpenConsole.exe") ($held -join ", ")
+Shoot "12b-no-console"
+$bare = Join-Path $shots "Screenshot 2026-12-30 151617.png"; Picture $bare
+Check "and it still catches a screenshot" (Wait-For 15 { Get-ChildItem $results -Filter "*151617*" })
+[Desk]::PostMessage((Cell).H, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+Check "and quits" ($app.WaitForExit(6000))
+Check "a pipe gets the version" ((& $exe --version | Out-String).Trim() -match '^\d+\.\d+\.\d+$')
+# In a terminal of its own, whose text is read back
+$ask = Join-Path $env:TEMP "ask.ps1"; $said = Join-Path $env:TEMP "said.txt"
+[IO.File]::WriteAllText($ask, @"
+Start-Process -Wait -NoNewWindow '$exe' --version
+Start-Process -Wait -NoNewWindow '$exe' '--convert C:\nothing.png'
+`$u = `$Host.UI.RawUI; `$r = New-Object Management.Automation.Host.Rectangle 0, 0, 79, 20
+`$c = `$u.GetBufferContents(`$r)
+[IO.File]::WriteAllText('$said', ((0..20 | ForEach-Object { `$y = `$_; -join (0..79 | ForEach-Object { `$c[`$y, `$_].Character }) }) -join "``n"))
+"@)
+Start-Process conhost.exe "powershell -NoProfile -ExecutionPolicy Bypass -File `"$ask`""
+$null = Wait-For 25 { Test-Path $said }; Start-Sleep 1
+$text = if (Test-Path $said) { [IO.File]::ReadAllText($said) } else { "" }
+Check "a terminal shows the version" ($text -match '\d+\.\d+\.\d+') (($text -split "`n" | ForEach-Object Trim | Where-Object { $_ }) -join " / ")
+Check "and what went wrong" ($text -match "can't open that file")
+
 # Again, with the original going to the Recycle Bin and the cell in the top right corner
 $prefs = Join-Path $env:APPDATA "Macrophage"
 New-Item -ItemType Directory -Force $prefs | Out-Null

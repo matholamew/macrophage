@@ -773,7 +773,35 @@ void mg_open(const uint8_t *p, size_t n) { PostMessageW(g_win, TELL_OPEN, 0, (LP
 void mg_choose(void) { PostMessageW(g_win, TELL_CHOOSE, 0, 0); }
 
 // Gives 1 when Macrophage is running already, and shows the settings of that one.
+static bool has_output(DWORD which) { HANDLE h = GetStdHandle(which); return h && h != INVALID_HANDLE_VALUE; }
+
+// The program is linked without a console, so that opening it shows no black window. Asked for a
+// line of text in a terminal, it borrows that one. Never otherwise: closing the terminal would end it.
+__attribute__((constructor)) static void borrow_console(void) {
+    const wchar_t *line = GetCommandLineW();
+    if (!wcsstr(line, L" --version") && !wcsstr(line, L" --convert")) return;
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE), err = GetStdHandle(STD_ERROR_HANDLE);
+    bool had_out = has_output(STD_OUTPUT_HANDLE), had_err = has_output(STD_ERROR_HANDLE);
+    if ((had_out && had_err) || !AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    HANDLE con = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    SetStdHandle(STD_OUTPUT_HANDLE, had_out ? out : con);
+    SetStdHandle(STD_ERROR_HANDLE, had_err ? err : con);
+}
+
+static int32_t attach(uint64_t host, const uint8_t *code, size_t n);
 int32_t mg_attach(uint64_t host, const uint8_t *code, size_t n) {
+    int32_t r = attach(host, code, n);
+    // Nobody would see why it did not start.
+    if (r < 0 && !has_output(STD_ERROR_HANDLE)) {
+        wchar_t w[500];
+        _snwprintf(w, 500, L"macrophage could not start: %hs", g_why);
+        w[499] = 0;
+        MessageBoxW(NULL, w, L"macrophage", MB_OK | MB_ICONERROR);
+    }
+    return r;
+}
+
+static int32_t attach(uint64_t host, const uint8_t *code, size_t n) {
     CreateMutexW(NULL, FALSE, L"Local\\Macrophage");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND other = FindWindowW(kClass, NULL);

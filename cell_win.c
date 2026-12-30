@@ -523,10 +523,10 @@ static LRESULT copy_file(const wchar_t *path) {
 // on Windows 10. Such a picture is written to a file of our own and handed to the cell. Other copied
 // pictures are left alone, and nothing is read before it is clear that it is a screenshot.
 static volatile bool g_catch;
-static bool g_snip_front, g_snip_used;   // the snipping screen is in front; its picture was dealt with
+static bool g_snip_front;                // the snipping screen, or the Snipping Tool, is in front
 static ULONGLONG g_snip_left;
 // The latest catches. Windows or another program may save the same picture a moment later.
-typedef struct { uint64_t when, look; } Caught;
+typedef struct { uint64_t when, look; bool file; } Caught;   // `file`: the saved one was taken instead
 static Caught g_caught[8];
 static uint32_t g_caught_n;
 static wchar_t *g_wait;                  // caught, but it may still turn up as a file
@@ -555,7 +555,6 @@ static void CALLBACK fronted(HWINEVENTHOOK h, DWORD e, HWND w, LONG o, LONG c, D
     (void)h; (void)e; (void)o; (void)c; (void)t; (void)ms;
     if (!g_catch) return;
     bool snip = program_is(w, kSnippers);
-    if (snip && !g_snip_front) g_snip_used = false;
     if (!snip && g_snip_front) g_snip_left = GetTickCount64();
     g_snip_front = snip;
 }
@@ -661,7 +660,7 @@ static void copied(void) {
     if (!g_catch || !IsClipboardFormatAvailable(CF_BITMAP)) return;
     // Windows+Print Screen belongs to the desktop's window and is always saved, so its file is enough.
     bool key = !owner && CountClipboardFormats() <= 3;
-    bool snip = owner && (g_snip_front || GetTickCount64() - g_snip_left < 3000) && !g_snip_used && program_is(owner, kSnipOwners);
+    bool snip = owner && (g_snip_front || GetTickCount64() - g_snip_left < 3000) && program_is(owner, kSnipOwners);
     if (!key && !snip) return;
     int tries = 0;
     while (!OpenClipboard(g_win)) { if (++tries == 20) return; Sleep(10); }
@@ -677,15 +676,18 @@ static void copied(void) {
         wchar_t dir[MAX_PATH], path[MAX_PATH * 2];
         SYSTEMTIME t;
         GetLocalTime(&t);
-        if (snip) g_snip_used = true;
         clear_old();
         if (own_folder(dir)) {
             _snwprintf(path, MAX_PATH * 2, L"%ls\\Screenshot %04d-%02d-%02d %02d%02d%02d.png", dir, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
             // Two in one second would get the same name.
             if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) _snwprintf(wcsrchr(path, L'.'), 10, L" %03d.png", t.wMilliseconds);
-            Caught c = { now_ticks(), look_of(f, (IWICBitmapSource *)got) }, before = g_caught[(g_caught_n + 7) % 8];
-            // A key held down copies the same screen again and again.
-            bool again = c.look && c.look == before.look && c.when - before.when < 20000000;
+            Caught c = { now_ticks(), look_of(f, (IWICBitmapSource *)got), false };
+            // A key held down copies the same screen again and again. The Snipping Tool copies each picture
+            // twice, and once more when asked to.
+            bool again = false;
+            lock();
+            for (int i = 0; i < 8; i++) if (c.look && c.look == g_caught[i].look && c.when - g_caught[i].when < (snip ? 6000000000ull : 20000000ull)) again = true;
+            unlock();
             if (!again && write_png(f, (IWICBitmapSource *)got, path)) {
                 hand_on();
                 lock();
@@ -707,8 +709,8 @@ static bool had_already(const wchar_t *path, uint64_t made) {
     int n = 0;
     lock();
     bool waiting = g_wait != NULL;
-    for (int i = 0; i < 8; i++) if (g_caught[i].when && g_caught[i].look && made + 50000000ull > g_caught[i].when && made < g_caught[i].when + 150000000ull) near_by[n++] = g_caught[i];
-    if (waiting) { free(g_wait); g_wait = NULL; g_caught[(g_caught_n - 1) % 8].when = 0; }
+    for (int i = 0; i < 8; i++) if (g_caught[i].when && g_caught[i].look && !g_caught[i].file && made + 50000000ull > g_caught[i].when && made < g_caught[i].when + 150000000ull) near_by[n++] = g_caught[i];
+    if (waiting) { free(g_wait); g_wait = NULL; g_caught[(g_caught_n - 1) % 8].file = true; }
     unlock();
     if (waiting || !n) return false;
     uint64_t look = look_of_file(path);

@@ -27,7 +27,7 @@ public static class Keys2 {
 $script:bad = 0
 function Check($what, $ok, $more = "") { if ($ok) { "ok    $what  $more" } else { "FAIL  $what  $more"; $script:bad++ } }
 function Press($keys) { foreach ($k in $keys) { [Keys2]::keybd_event($k, 0, 1, [IntPtr]::Zero) }; Start-Sleep -Milliseconds 60; [array]::Reverse($keys); foreach ($k in $keys) { [Keys2]::keybd_event($k, 0, 3, [IntPtr]::Zero) } }
-function Drag { [Keys2]::SetCursorPos(200, 200) | Out-Null; Start-Sleep -Milliseconds 200; [Keys2]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); foreach ($i in 1..10) { [Keys2]::SetCursorPos(200 + 30 * $i, 200 + 20 * $i) | Out-Null; Start-Sleep -Milliseconds 30 }; [Keys2]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+function Drag($more = 0) { [Keys2]::SetCursorPos(200, 200) | Out-Null; Start-Sleep -Milliseconds 200; [Keys2]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); foreach ($i in 1..10) { [Keys2]::SetCursorPos(200 + (30 + $more / 10) * $i, 200 + 20 * $i) | Out-Null; Start-Sleep -Milliseconds 30 }; [Keys2]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
 function Bitmap($w, $h) { $b = New-Object Drawing.Bitmap $w, $h; $g = [Drawing.Graphics]::FromImage($b); $g.Clear([Drawing.Color]::Teal); $g.Dispose(); $b }
 
 $data = Join-Path $env:TEMP "macrophage-copied"; $results = Join-Path $data "results"
@@ -51,6 +51,7 @@ $n = Count { Press @(0x2C) }; Check "Print Screen is eaten once" ($n -eq 1) $n
 $n = Count { Press @(0x12, 0x2C); Start-Sleep -Milliseconds 100; $script:size = [Windows.Forms.Clipboard]::GetImage().Size; $script:front = [Keys2]::Front() }; "      picture $size, window in front $front"
  Check "Alt+Print Screen is eaten once" ($n -eq 1) $n
 $n = Count { Press @(0x5B, 0x10, 0x53); Start-Sleep 3; Drag }; Check "Windows+Shift+S is eaten once" ($n -eq 1) $n
+$n = Count { Press @(0x5B, 0x10, 0x53); Start-Sleep 3; Drag 90 }; Check "and so is the next one" ($n -eq 1) $n
 $last = Results | Sort-Object LastWriteTime | Select-Object -Last 1; "      $($last.Name) $($last.Length)"
 $c = [Windows.Forms.Clipboard]::GetDataObject(); Check "the result takes its place on the clipboard" ($c.GetDataPresent("FileDrop")) ($c.GetFormats($false) -join ", ")
 foreach ($late in 300, 5000) {   # another program saves what was copied, as OneDrive does

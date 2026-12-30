@@ -100,8 +100,8 @@ $c1 = $app.TotalProcessorTime.TotalMilliseconds; Check "it is idle while hidden"
 $shot = Join-Path $shots "Screenshot 2026-12-30 101112.png"; Picture $shot
 Start-Sleep -Milliseconds 1800; Shoot "2-eating"
 Check "it comes out for a screenshot" (Cell).Shown "$(Cell)"
-Check "the result is saved" (Wait-For 15 { Get-ChildItem $results -ErrorAction SilentlyContinue })
-$one = Get-ChildItem $results | Select-Object -First 1
+Check "the result is saved" (Wait-For 15 { Get-ChildItem $results -Filter "*.webp" -ErrorAction SilentlyContinue })
+$one = Get-ChildItem $results -Filter "*.webp" | Select-Object -First 1
 Check "the result is smaller" ($one.Length -lt (Get-Item $shot).Length) "$((Get-Item $shot).Length) -> $($one.Length) $($one.Name)"
 Start-Sleep 5; Shoot "3-done"
 $data = [Windows.Forms.Clipboard]::GetDataObject()
@@ -122,7 +122,7 @@ Check "it can be dragged into another program" (Wait-For 4 { [Peer]::Got -like "
 Check "it leaves once that is done" (Wait-For 6 { -not (Cell).Shown })
 
 # Drag a picture in from a real Explorer window. The cell has to come out by itself.
-$before = @(Get-ChildItem $results).Count
+$before = @(Get-ChildItem $results -Filter "*.webp").Count
 $belly = At 120 120
 [Peer]::Leave()
 $folder = Join-Path $env:TEMP "photos"; New-Item -ItemType Directory -Force $folder | Out-Null
@@ -138,14 +138,14 @@ $b = $item.Current.BoundingRectangle; $ix = [int]($b.X + [Math]::Min(45, $b.Widt
 [Desk]::Move($ix, $iy); Start-Sleep -Milliseconds 300; [Desk]::Down(); [Desk]::Glide($ix, $iy, 500, 440)
 Check "it comes out while a file is dragged" (Wait-For 3 { (Cell).Shown }); Start-Sleep 1; Shoot "6-dragging-in"
 [Desk]::Glide(500, 440, $belly[0], $belly[1]); Start-Sleep -Milliseconds 500; Shoot "6b-over"; [Desk]::Up()
-Check "it eats a dragged picture" (Wait-For 12 { @(Get-ChildItem $results).Count -gt $before }) (@(Get-ChildItem $results | ForEach-Object Name) -join ", ")
+Check "it eats a dragged picture" (Wait-For 12 { @(Get-ChildItem $results -Filter "*.webp").Count -gt $before }) (@(Get-ChildItem $results -Filter "*.webp" | ForEach-Object Name) -join ", ")
 Check "the dragged file is still there" (@(Get-ChildItem $folder).Count -eq 1)
 $view.Quit()
-[Desk]::Move(900, 390); Start-Sleep 5; Shoot "7-eaten"
-$many = @(Get-ChildItem $results).Count
+[Desk]::Move(900, 390); Start-Sleep 9; Shoot "7-eaten"   # the buttons come once the cell has settled
+$many = @(Get-ChildItem $results -Filter "*.webp").Count
 [Desk]::Move($small[0], $small[1]); Start-Sleep 1; [Desk]::Glide($small[0], $small[1], $undo[0], $undo[1]); Start-Sleep -Milliseconds 300; Shoot "7b-undo"
 [Desk]::Down(); Start-Sleep -Milliseconds 60; [Desk]::Up()
-Check "undo takes the result away" (Wait-For 5 { @(Get-ChildItem $results).Count -eq $many - 1 }) "$many before"
+Check "undo takes the result away" (Wait-For 5 { @(Get-ChildItem $results -Filter "*.webp").Count -eq $many - 1 }) "$many before"
 [Desk]::Move(900, 390)
 
 # The settings, with the shortcut

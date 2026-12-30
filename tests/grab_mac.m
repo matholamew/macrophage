@@ -1,5 +1,5 @@
 // Presses on the finished picture while its card is still growing. Shows no window.
-// clang -fobjc-arc -framework Cocoa -framework Metal -framework QuartzCore -framework Carbon tests/grab_mac.m -o /tmp/grab && /tmp/grab
+// clang -fobjc-arc -framework Cocoa -framework Metal -framework QuartzCore -framework Carbon -framework ImageIO -framework ServiceManagement -Wl,-undefined,dynamic_lookup tests/grab_mac.m -o /tmp/grab && /tmp/grab
 #include "../cell_mac.m"
 
 static int g_moves, g_drags, g_bad;

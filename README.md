@@ -26,7 +26,6 @@ In the menu bar or tray icon, with Control+Option+M (Ctrl+Alt+M on Windows and L
   setting) or move it to the Trash once the result is saved
 - Whether each result is copied, which folder it goes in, and its name, with `{name}`, `{date}` and `{time}`
 - Which corner, how long a result stays, whether to come out for a drag, and opening at login
-
 - Whether newer versions install themselves
 
 "Pause for an hour" is in the menu.

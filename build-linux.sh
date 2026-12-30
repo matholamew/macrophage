@@ -24,7 +24,7 @@ cp linux/macrophage.desktop "$root/usr/share/applications/"
 cp fonts/cell.png "$root/usr/share/icons/hicolor/512x512/apps/macrophage.png"
 # The licenses of what is built in ask to be handed on with it.
 cp THIRD_PARTY.txt "$root/usr/share/doc/macrophage/copyright"
-cp linux/licenses/* "$root/usr/share/doc/macrophage/"
+cp LICENSE linux/licenses/* "$root/usr/share/doc/macrophage/"
 blood_home="${BLOOD_ROOT:-$HOME/.blood}/default"
 for f in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do cp "$blood_home/$f" "$root/usr/share/doc/macrophage/Blood-$f"; done
 sed "s/@VERSION@/$version/" linux/control > "$root/DEBIAN/control"

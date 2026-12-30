@@ -50,8 +50,8 @@ static bool g_wayland;
 // Blood opens its windows before it calls anything here, and picks Wayland when it can. The cell
 // and the labels beside it have to be on the same system, so this runs before `main`.
 __attribute__((constructor)) static void prefer_x11(void) {
-    const char *x = getenv("DISPLAY"), *w = getenv("WAYLAND_DISPLAY");
-    g_wayland = w && *w;
+    const char *x = getenv("DISPLAY"), *w = getenv("WAYLAND_DISPLAY"), *kind = getenv("XDG_SESSION_TYPE");
+    g_wayland = (w && *w) || (kind && !strcmp(kind, "wayland"));
     if (x && *x) unsetenv("WAYLAND_DISPLAY");
 }
 
@@ -1149,6 +1149,11 @@ int32_t mg_attach(uint64_t host, const uint8_t *code, size_t n) {
     g_poke = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     g_x = xcb_connect(NULL, NULL);
     if (xcb_connection_has_error(g_x)) return fail("no X11 display. On Wayland this needs XWayland");
+    // A copy that was started by another one, as after an update, does not get WAYLAND_DISPLAY. The
+    // server knows better.
+    xcb_query_extension_reply_t *way = xcb_query_extension_reply(g_x, xcb_query_extension(g_x, 8, "XWAYLAND"), NULL);
+    if (way && way->present) g_wayland = true;
+    free(way);
     if (!start_bus()) return 1;
     g_screen = xcb_setup_roots_iterator(xcb_get_setup(g_x)).data;
     for (xcb_depth_iterator_t d = xcb_screen_allowed_depths_iterator(g_screen); d.rem; xcb_depth_next(&d))

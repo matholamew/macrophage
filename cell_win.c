@@ -378,7 +378,15 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
     return (on ? 1 : 0) | (down ? 2 : 0) | row << 2;
 }
 
-void mg_front(uint64_t host) { (void)host; }
+// Windows only lets the program in use come to the front, and a copy started by an update is not that one.
+// Being on top of everything for a moment is allowed, and leaves the window above the others.
+void mg_front(uint64_t host) {
+    HWND w = blood_win_hwnd_for_host(host);
+    if (!w) return;
+    SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SetWindowPos(w, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SetForegroundWindow(w);
+}
 void mg_hide(void) { if (g_shown) { g_shown = false; ShowWindowAsync(g_win, SW_HIDE); } }
 void mg_result(const uint8_t *p, size_t n) { wchar_t *w = n ? wide_path(p, n) : NULL; lock(); free(g_result); g_result = w; unlock(); }
 static wchar_t *result_now(void) { lock(); wchar_t *w = g_result ? _wcsdup(g_result) : NULL; unlock(); return w; }

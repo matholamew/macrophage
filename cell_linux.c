@@ -582,7 +582,7 @@ static bool offers_files(xcb_client_message_event_t *m) {
 }
 
 // The finished picture going out.
-static struct { bool armed, going, sure, dropped; int x, y; xcb_window_t to; uint32_t version; char *path; uint64_t since; } g_out;
+static struct { bool armed, tap, pic, going, sure, dropped; int x, y; xcb_window_t to; uint32_t version; char *path; uint64_t since; } g_out;
 
 // The window under the pointer that takes files, and the version of the rules it follows.
 static xcb_window_t taker(int x, int y, uint32_t *version) {
@@ -952,11 +952,13 @@ static void button_down(xcb_button_press_event_t *b) {
     int x, y;
     to_points(b->root_x, b->root_y, &x, &y);
     pthread_mutex_lock(&g_mu);
+    // The card grows under the pointer, so a quick hand may hold any part of it: all of it can be
+    // dragged out, and a button counts only when it is let go without having moved.
     bool tap = in(g_button_box, (float)x, (float)y), pic = g_result && in(g_result_box, (float)x, (float)y);
-    g_moved = !tap && !pic;
+    bool card = tap || pic || (g_result && in(g_card_box, (float)x, (float)y));
+    g_moved = !card;
     pthread_mutex_unlock(&g_mu);
-    if (tap) post(strdup("tap"));
-    g_out.armed = pic && !tap;
+    g_out.armed = card; g_out.tap = tap; g_out.pic = pic && !tap;
     g_out.x = b->root_x; g_out.y = b->root_y;
 }
 
@@ -982,7 +984,10 @@ static void button_up(xcb_button_release_event_t *b) {
         if (g_ghost) xcb_unmap_window(g_x, g_ghost);
         if (g_out.to && g_out.sure) { tell(g_out.to, A_DROP, 0, b->time, 0, 0); g_out.dropped = true; g_out.since = now_ms(); xcb_ungrab_pointer(g_x, XCB_CURRENT_TIME); }
         else { if (g_out.to) tell(g_out.to, A_LEAVE, 0, 0, 0, 0); end_out("back"); }
-    } else if (g_out.armed) { g_out.armed = false; post(strdup("dismiss")); }
+    } else if (g_out.armed) {
+        g_out.armed = false;
+        if (g_out.tap || g_out.pic) post(strdup(g_out.tap ? "tap" : "dismiss"));
+    }
 }
 
 static void message(xcb_client_message_event_t *m) {

@@ -113,6 +113,14 @@ Check "the original is kept" (Test-Path $shot)
 # Point at it, then drag it out. Places are counted from the bottom left of the cell's window.
 function At($x, $up) { $r = (Cell).At; return @(($r.L + $x), ($r.B - $up)) }
 $small = At 118 250; $undo = At 390 247
+# First with a quick hand: on to the small picture and off again, while the card is still growing.
+[Desk]::Move($small[0], $small[1]); Start-Sleep -Milliseconds 120; [Desk]::Down(); Start-Sleep -Milliseconds 40
+[Desk]::Glide($small[0], $small[1], 650, 290); Start-Sleep -Milliseconds 300; [Desk]::Up()
+Check "a quick grab takes the picture, not the cell" (Wait-For 4 { [Peer]::Got -like "*$($one.Name)" }) ([Peer]::Got)
+Check "and the cell stays in its corner" ("$(At 118 250)" -eq "$small")
+$null = Wait-For 6 { -not (Cell).Shown }
+[Peer]::Got = ""; $shot = Join-Path $shots "Screenshot 2026-12-30 111213.png"; Picture $shot
+$null = Wait-For 15 { Get-ChildItem $results -Filter "*111213.webp" }; $one = Get-ChildItem $results -Filter "*111213.webp"; Start-Sleep 7
 [Desk]::Move($small[0], $small[1]); Start-Sleep 1; Shoot "4-pointed-at"
 $large = At 235 400
 [Desk]::Glide($small[0], $small[1], $large[0], $large[1]); Start-Sleep -Milliseconds 300; [Desk]::Down(); Start-Sleep -Milliseconds 80

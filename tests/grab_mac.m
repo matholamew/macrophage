@@ -1,0 +1,70 @@
+// Presses on the finished picture while its card is still growing. Shows no window.
+// clang -fobjc-arc -framework Cocoa -framework Metal -framework QuartzCore -framework Carbon tests/grab_mac.m -o /tmp/grab && /tmp/grab
+#include "../cell_mac.m"
+
+static int g_moves, g_drags, g_bad;
+@interface TestWindow : NSWindow
+@end
+@implementation TestWindow
+- (void)performWindowDragWithEvent:(NSEvent *)e { g_moves++; }
+@end
+@interface TestTouch : MGTouch
+@end
+@implementation TestTouch
+- (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)i event:(NSEvent *)e source:(id<NSDraggingSource>)s { g_drags++; return nil; }
+@end
+
+static TestWindow *w;
+static TestTouch *t;
+static NSEvent *at(NSEventType k, CGFloat x, CGFloat y) {
+    return [NSEvent mouseEventWithType:k location:NSMakePoint(x, 400 - y) modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+}
+static void small(void) { t.card = NSMakeRect(80, 200, 74, 50); t.result = NSMakeRect(81, 201, 72, 48); t.buttons = NSZeroRect; }
+static void grown(void) { t.card = NSMakeRect(8, 200, 284, 190); t.result = NSMakeRect(16, 208, 268, 120); t.buttons = NSMakeRect(16, 352, 268, 28); }
+static void check(const char *what, int moves, int drags, NSString *posted) {
+    NSString *got = [g_events componentsJoinedByString:@","] ?: @"";
+    bool ok = g_moves == moves && g_drags == drags && [got isEqualToString:posted];
+    printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) { printf("      moves %d, drags %d, sent \"%s\"\n", g_moves, g_drags, got.UTF8String); g_bad++; }
+    g_moves = g_drags = 0;
+    [g_events removeAllObjects];
+}
+
+int main(void) {
+    @autoreleasepool {
+        w = [[TestWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 400) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+        t = [[TestTouch alloc] initWithFrame:NSMakeRect(0, 0, 300, 400)];
+        w.contentView = t;
+        NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"grab-test.txt"];
+        [@"x" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        g_result = path;
+
+        small(); [t mouseDown:at(NSEventTypeLeftMouseDown, 100, 203)];
+        grown(); t.result = NSMakeRect(16, 230, 268, 98);
+        [t mouseDragged:at(NSEventTypeLeftMouseDragged, 120, 203)]; [t mouseDragged:at(NSEventTypeLeftMouseDragged, 140, 203)];
+        check("the picture moves away from the pointer while it grows", 0, 1, @"");
+
+        small(); [t mouseDown:at(NSEventTypeLeftMouseDown, 100, 240)];
+        grown(); t.buttons = NSMakeRect(16, 230, 268, 28);
+        [t mouseDragged:at(NSEventTypeLeftMouseDragged, 120, 240)];
+        check("a button appears under the pointer after the press", 0, 1, @"");
+
+        grown(); [t mouseDown:at(NSEventTypeLeftMouseDown, 12, 340)]; [t mouseDragged:at(NSEventTypeLeftMouseDragged, 40, 340)];
+        check("the edge of the card is the picture too", 0, 1, @"");
+
+        [t mouseDown:at(NSEventTypeLeftMouseDown, 100, 360)]; [t mouseDragged:at(NSEventTypeLeftMouseDragged, 140, 300)]; [t mouseUp:at(NSEventTypeLeftMouseUp, 140, 300)];
+        check("a button is only a button", 0, 0, @"tap");
+
+        [t mouseDown:at(NSEventTypeLeftMouseDown, 100, 260)]; [t mouseUp:at(NSEventTypeLeftMouseUp, 101, 260)];
+        check("a click on the picture puts it away", 0, 0, @"dismiss");
+
+        [t mouseDown:at(NSEventTypeLeftMouseDown, 12, 340)]; [t mouseUp:at(NSEventTypeLeftMouseUp, 12, 340)];
+        check("a click on the edge does nothing", 0, 0, @"");
+
+        [t mouseDown:at(NSEventTypeLeftMouseDown, 100, 100)];
+        check("the cell itself still moves", 1, 0, @"");
+
+        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    }
+    return g_bad ? 1 : 0;
+}

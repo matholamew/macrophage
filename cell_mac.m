@@ -126,6 +126,9 @@ static void draw(void *ctx, void *device, void *cmd, void *target, uint32_t w, u
 @interface MGTouch : NSView <NSDraggingSource>
 @property NSRect cell, result, buttons, card;
 @property NSPoint down;
+// The press began on the finished picture's card. The card moves and grows under a still pointer,
+// so what was grabbed is settled once, when the button goes down.
+@property BOOL held;
 @end
 
 @implementation MGTouch
@@ -151,21 +154,23 @@ static NSArray<NSURL *> *files_on(NSPasteboard *b) {
 }
 - (void)rightMouseDown:(NSEvent *)e { post(@"options"); }
 - (void)mouseDown:(NSEvent *)e {
+    self.held = NO;
     if (e.modifierFlags & NSEventModifierFlagControl) { post(@"options"); return; }
-    if (NSPointInRect([self at:e.locationInWindow], self.buttons)) { post(@"tap"); return; }
     self.down = [self at:e.locationInWindow];
-    if (!(g_result && NSPointInRect(self.down, self.result))) [self.window performWindowDragWithEvent:e];
+    if (NSPointInRect(self.down, self.buttons)) { post(@"tap"); return; }
+    self.held = g_result && (NSPointInRect(self.down, self.card) || NSPointInRect(self.down, self.result));
+    if (!self.held) [self.window performWindowDragWithEvent:e];
 }
 // A click on the finished picture, without dragging it anywhere, puts it away.
 - (void)mouseUp:(NSEvent *)e {
-    NSPoint p = [self at:e.locationInWindow];
-    if (g_result && e.clickCount == 1 && NSPointInRect(p, self.result) && !NSPointInRect(p, self.buttons)) post(@"dismiss");
+    if (self.held && g_result && e.clickCount == 1 && NSPointInRect([self at:e.locationInWindow], self.result)) post(@"dismiss");
+    self.held = NO;
 }
 - (void)mouseDragged:(NSEvent *)e {
     NSPoint now = [self at:e.locationInWindow];
     // A hand that shakes a little while clicking is not dragging.
-    if (hypot(now.x - self.down.x, now.y - self.down.y) < 4 || NSPointInRect(self.down, self.buttons)) return;
-    if (!g_result || !NSPointInRect([self at:e.locationInWindow], NSInsetRect(self.result, -12, -12))) return;
+    if (!self.held || !g_result || hypot(now.x - self.down.x, now.y - self.down.y) < 4) return;
+    self.held = NO;
     // Another app may change or delete the result at any time: read it whole before decoding it.
     NSData *bytes = [NSData dataWithContentsOfFile:g_result];
     if (!bytes) { post(@"gone"); return; }

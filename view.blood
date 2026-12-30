@@ -395,7 +395,7 @@ pub fn App.update_text(a: App) -> str {
     else if a.busy() && a.found != "" { "found version ${a.found}. getting it..." }
     else if a.busy() { "looking..." }
     else if newer(a.refused, VERSION) { "version ${a.refused} could not be put in place here. get it from macrophage.app." }
-    else if a.answer == .Failed { if a.found != "" { "version ${a.found} could not be downloaded. try again in a while." } else { "could not check. is this computer online?" } }
+    else if a.answer == .Failed { if a.found != "" { "version ${a.found} could not be downloaded. try again in a while." } else { "could not check just now. try again in a while." } }
     else if a.answer == .Newest { "this is the newest version." }
     else if a.before != "" && newer(VERSION, a.before) { "just updated from ${a.before}." }
     else if a.prefs.update { "a newer one shows up here when it is ready." }

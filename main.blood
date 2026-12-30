@@ -441,7 +441,7 @@ fn App.renewing(mut a: App, asks: std.sync.Channel<u8>, news: std.sync.Channel<N
         return
     }
     if a.now {
-        if a.eating is .Some(_) || a.queue.len() > 0 || a.changed { return }
+        if a.eating is .Some(_) || a.queue.len() > 0 || a.hunt.trail.len() > 0 || a.changed { return }
         come_back(a.dir)
         a.renew = true
         a.quit = true

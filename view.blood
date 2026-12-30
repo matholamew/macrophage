@@ -338,7 +338,7 @@ priv fn on_screen(a: App, mut v: ui.View<Msg>) {
             small(mut v, "help", "${CORNERS[p.corner]}. click another to move the cell.")
         }
     }
-    setting(mut v, "drag", "when you drag a picture", if p.drag { "the cell comes out to catch it." } else { "the cell stays hidden. open it from the menu bar." }) { mut v =>
+    setting(mut v, "drag", "when you drag a picture", if p.drag { "the cell comes out to catch it." } else { "the cell stays hidden. open it from ${if on_mac() { "the menu bar" } else { "its icon" }}." }) { mut v =>
         let q = p
         q.drag = true
         choice(mut v, "on", "come out", p.drag, .Choose(q))
@@ -354,7 +354,7 @@ priv fn on_screen(a: App, mut v: ui.View<Msg>) {
             choice(mut v, "l$i", names[i], p.linger == times[i], .Choose(q))
         }
     }
-    setting(mut v, "login", "open at login", "it waits in the menu bar.") { mut v =>
+    setting(mut v, "login", "open at login", if on_mac() { "it waits in the menu bar." } else { "it waits out of sight, behind its icon." }) { mut v =>
         choice(mut v, "on", "yes", login, if login { .Look } else { .Login })
         choice(mut v, "off", "no", !login, if login { .Login } else { .Look })
     }

@@ -1,0 +1,144 @@
+/// The cell in the settings window: the same living shape as `cell.blood` draws, worked out here
+/// instead of on the graphics card, so that an ordinary picture in the window can move on every
+/// system. Only the printed dots are drawn. What is between them is the window's own black.
+namespace macrophage
+
+/// The picture is this many pixels wide and high. It is shown at half that size.
+pub const FACE: u64 = 452
+/// The width of what it shows, in the cell's own points.
+priv const SPAN: f32 = 234.0
+priv const R: f32 = 90.0
+priv const PITCH_X: f32 = 3.4
+priv const PITCH_Y: f32 = 2.9
+
+@derive(Copy)
+struct Rgb { r: f32, g: f32, b: f32 }
+
+priv fn mix3(a: Rgb, b: Rgb, x: f32) -> Rgb { Rgb { r: a.r + (b.r - a.r) * x, g: a.g + (b.g - a.g) * x, b: a.b + (b.b - a.b) * x } }
+priv fn held(x: f32, low: f32, high: f32) -> f32 { std.f32.min(high, std.f32.max(low, x)) }
+priv fn step_in(a: f32, b: f32, x: f32) -> f32 { let k = held((x - a) / (b - a), 0.0, 1.0); k * k * (3.0 - 2.0 * k) }
+priv fn angle(y: f32, x: f32) -> f32 { std.f32.atan2(y, x) }
+priv fn far(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+
+/// The same noise as the graphics card's, so that both cells have the same skin.
+priv fn hash(x: i64, y: i64) -> f32 {
+    let m: u64 = 0xFFFF_FFFF
+    let a = ((x + 32768).to_u64() * 1664525 + 1013904223) & m
+    let b = ((y + 32768).to_u64() * 1664525 + 1013904223) & m
+    let c: u64 = (7919 * 1664525 + 1013904223) & m
+    a = (a + ((b * c) & m)) & m
+    b = (b + ((c * a) & m)) & m
+    c = (c + ((a * b) & m)) & m
+    a = a ^ (a >> 16)
+    b = b ^ (b >> 16)
+    c = c ^ (c >> 16)
+    a = (a + ((b * c) & m)) & m
+    (a >> 8).to_f32() / 16777216.0
+}
+
+priv fn noise(x: f32, y: f32) -> f32 {
+    let ix = std.f32.floor(x)
+    let iy = std.f32.floor(y)
+    let fx = x - ix
+    let fy = y - iy
+    let u = fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0)
+    let v = fy * fy * fy * (fy * (fy * 6.0 - 15.0) + 10.0)
+    let i = ix.to_i64()
+    let j = iy.to_i64()
+    let top = hash(i, j) * (1.0 - u) + hash(i + 1, j) * u
+    let low = hash(i, j + 1) * (1.0 - u) + hash(i + 1, j + 1) * u
+    top * (1.0 - v) + low * v
+}
+
+/// How far a point is outside the cell, measured from its middle. Negative is inside.
+priv fn skin(x: f32, y: f32, t: f32) -> f32 {
+    let l = std.f32.max(far(x, y), 0.01)
+    let a = angle(y, x)
+    let n = noise(x / l * 5.0 + t * 0.3, y / l * 5.0 + t * 0.3)
+    l - R * (1.0 + 0.06 * std.f32.sin(a * 3.0 + t * 0.9) + 0.045 * std.f32.sin(a * 5.0 - t * 1.3) + 0.04 * std.f32.sin(a * 2.0 - t * 0.6)) - R * 0.2 * n * n * n
+}
+
+/// The cell at `t` seconds, as `FACE` by `FACE` pixels of RGBA in `px`, which must be that large.
+pub fn paint_face(mut px: Vec<u8>, t: f32) {
+    for i in 0..px.len() { px[i] = 0 }
+    let k = FACE.to_f32() / SPAN
+    // The red grains wander, and the nucleus sways.
+    let grains: Vec<(f32, f32, f32)> = []
+    for i in 5..11u64 {
+        let f = i.to_f32()
+        let far_out = R * (0.42 + 0.38 * hash(i.to_i64(), 3))
+        grains.push((far_out * std.f32.cos(f * 2.4 + t * 0.11), far_out * std.f32.sin(f * 2.4 + t * 0.13), R * (0.055 + 0.05 * hash(i.to_i64(), 7))))
+    }
+    let nx = R * 0.07 * std.f32.sin(t * 0.7)
+    let ny = R * 0.06 * std.f32.sin(t * 0.53 + 1.0)
+    let rows = (SPAN / PITCH_Y).to_u64()
+    let cols = (SPAN / PITCH_X).to_u64()
+    for row in 0..rows {
+        let shift: f32 = if row % 2 == 1 { 0.5 } else { 0.0 }
+        for col in 0..cols {
+            let ax = (col.to_f32() + 0.5 + shift) * PITCH_X
+            let ay = (row.to_f32() + 0.5) * PITCH_Y
+            let x = ax - SPAN / 2.0
+            let y = ay - SPAN / 2.0
+            if x * x + y * y > R * R * 1.9 { continue }
+            let d = skin(x, y, t)
+            if d > 0.0 { continue }
+            let ink = 0.0
+            let c = Rgb { r: 0.0, g: 0.0, b: 0.0 }
+            // Which way the surface leans, for the light.
+            let gx = (skin(x + 1.5, y, t) - d) / 1.5
+            let gy = (skin(x, y + 1.5, t) - d) / 1.5
+            let h = held(-d / 26.0, 0.0, 1.0)
+            let sx = gx * (1.0 - h) * 1.1
+            let sy = gy * (1.0 - h) * 1.1
+            let sz = 0.35 + h
+            let li = held((sz * 0.6 - sx * 0.5 - sy * 0.65) / (std.f32.sqrt(sx * sx + sy * sy + sz * sz) * 1.0173), 0.0, 1.0)
+            let gn = noise(x * 0.05 + t * 0.12, y * 0.05 + t * 0.12) * 0.65 + noise(x * 0.13 - t * 0.1, y * 0.13 - t * 0.1) * 0.35
+            let rim = 1.0 - step_in(2.0, 9.0, -d)
+            ink = held(0.46 - (x * 0.5 + y * 0.65) / R * 0.36 + (li - 0.6) * (1.0 - h) * 0.7 + (gn - 0.5) * 0.5 + rim * 0.3, 0.07, 1.0)
+            c = mix3(Rgb { r: 0.62, g: 0.36, b: 0.42 }, Rgb { r: 0.98, g: 0.95, b: 0.95 }, step_in(0.08, 0.55, ink))
+            for g in grains {
+                let m = 1.0 - step_in(-1.5, 1.5, far(x - g.0, y - g.1) - g.2)
+                c = mix3(c, Rgb { r: 1.0, g: 0.24, b: 0.36 }, m)
+                ink += (0.9 - ink) * m
+            }
+            // The kidney-shaped nucleus, with a dark gap round it.
+            let ux = x - nx
+            let uy = y - ny
+            let nd = far(ux / 1.22, uy / 0.96) - R * 0.40
+            let bite = far(ux - R * 0.08, uy + R * 0.44) - R * 0.26
+            let soft = std.f32.max(14.0 - std.f32.abs(-nd - bite), 0.0) / 14.0
+            nd = 0.0 - (std.f32.min(-nd, bite) - soft * soft * 3.5) - R * 0.03 * std.f32.sin(angle(uy, ux) * 4.0 + t * 0.4)
+            let nh = held(-nd / 22.0, 0.0, 1.0)
+            let hot = 1.0 - step_in(0.0, R * 0.2, far(ux + R * 0.24, uy + R * 0.10))
+            let shine = held(0.35 + nh * 0.3 - (ux * 0.6 + uy * 0.8) / R * 0.7 + hot * 0.4, 0.12, 1.0)
+            let nc = mix3(mix3(Rgb { r: 0.42, g: 0.05, b: 0.11 }, Rgb { r: 0.86, g: 0.12, b: 0.23 }, step_in(0.1, 0.5, shine)), Rgb { r: 1.0, g: 0.86, b: 0.89 }, step_in(0.75, 1.0, shine))
+            let nm = 1.0 - step_in(-1.0, 1.0, nd)
+            c = mix3(c, nc, nm)
+            ink += (0.35 + shine * 0.6 - ink) * nm
+            ink *= 1.0 - 0.75 * (1.0 - step_in(0.0, 5.0, std.f32.abs(nd - 3.0)))
+            if ink > 0.01 { dot(mut px, ax * k, ay * k, 1.78 * std.f32.sqrt(ink) * k, c) }
+        }
+    }
+}
+
+/// One printed dot, soft at its edge. Neighbours may touch, and then the stronger one stays.
+priv fn dot(mut px: Vec<u8>, x: f32, y: f32, r: f32, c: Rgb) {
+    let top = (FACE - 1).to_f32()
+    let x0 = held(x - r - 1.0, 0.0, top).to_u64()
+    let x1 = held(x + r + 1.0, 0.0, top).to_u64()
+    let y0 = held(y - r - 1.0, 0.0, top).to_u64()
+    let y1 = held(y + r + 1.0, 0.0, top).to_u64()
+    for j in y0..y1 + 1 {
+        for i in x0..x1 + 1 {
+            let a = held(r + 0.5 - far(i.to_f32() + 0.5 - x, j.to_f32() + 0.5 - y), 0.0, 1.0)
+            let at = (j * FACE + i) * 4
+            let v = (a * 255.0 + 0.5).to_u8()
+            if v <= px[at + 3] { continue }
+            px[at] = (c.r * 255.0 + 0.5).to_u8()
+            px[at + 1] = (c.g * 255.0 + 0.5).to_u8()
+            px[at + 2] = (c.b * 255.0 + 0.5).to_u8()
+            px[at + 3] = v
+        }
+    }
+}

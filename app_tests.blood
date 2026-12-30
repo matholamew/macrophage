@@ -287,3 +287,17 @@ test "turning updates off survives a restart" {
     assert Prefs.load(Prefs { update: false }.save()).update == false
     assert Prefs.load("auto 1\n").update
 }
+
+test "the cell in the settings moves, and stays inside its picture" {
+    let one: Vec<u8> = std.Vec.filled<u8>(FACE * FACE * 4, 9)
+    let two: Vec<u8> = std.Vec.filled<u8>(FACE * FACE * 4, 9)
+    paint_face(mut one, 0.0)
+    for s in 1..12u64 {
+        paint_face(mut two, s.to_f32() * 700.0)
+        let moved: u64 = 0
+        let ink: u64 = 0
+        for i in 0..FACE * FACE { if two[i * 4 + 3] > 0 { ink += 1 }; if one[i * 4 + 3] != two[i * 4 + 3] { moved += 1 } }
+        assert moved > 1000 && ink > 40_000
+        assert two[3] == 0 && two[FACE * FACE * 4 - 1] == 0
+    }
+}

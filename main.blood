@@ -115,8 +115,12 @@ struct App {
     tab: u64 = 0
     /// Delete was pressed once. The second press does it.
     sure: bool = false
-    /// The cell's portrait in the options, once it is on the graphics card.
+    /// The living cell in the options: its picture on the graphics card, its pixels, how long it has
+    /// lived, and when it was last painted.
     portrait: ui.ImageId = ui.ImageId.none()
+    face: Vec<u8> = []
+    age: f32 = 0.0
+    painted: u64 = 0
     result: Option<Done> = .None
     /// Set while a picture is on its way: the outcome once it is known.
     outcome: Option<bool> = .None
@@ -304,6 +308,7 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
             if a.options { sh.window_with(.Options, "macrophage settings", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: OPTIONS_W, h: OPTIONS_H }, close: .Hide } }) }
             sh.on_close(.Close)
             if a.stay.out { sh.every("tick", std.time.millis(if a.eating is .Some(_) || a.dragging || a.moving() { 16 } else { 33 }), Msg.Tick) }
+            if a.options { sh.every("face", std.time.millis(33), Msg.Tick) }
             sh.every("look", std.time.millis(if a.hunt.trail.len() > 0 { 400 } else if a.hurried() { 500 } else { 60_000 }), Msg.Look)
         },
         { id, a, mut v => if id == .Cell { cell_view(a, mut v) } else { options_view(a, mut v) } },
@@ -327,13 +332,19 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
         // Before anything can start a meal, so that the first one is already in the right corner.
         if a.body.step == .Rest && a.corner != a.prefs.corner { a.corner = a.prefs.corner; a.body.settle(home_in(a.corner)); Cell.place(a.corner.to_i32()) }
         while next_event() is .Some(e) { a.event(e); r.invalidate_all() }
-        if !a.options { a.portrait = ui.ImageId.none() } else if a.portrait.is_none() && r.is_open(.Options) {
-            if portrait("$fonts/cell.png") is .Some(p) {
-                let id = ui.ImageId.none()
-                let _ = r.with_window(.Options) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
+        // The cell in the options lives only while they are open, and slower behind other windows.
+        if !a.options { a.portrait = ui.ImageId.none(); a.face = []; a.painted = 0 } else if r.window(.Options) is .Some(w) {
+            let now = std.sys.Clock.now()
+            if a.portrait.is_none() || now - a.painted > (if w.focused { 30_000_000 } else { 64_000_000 }) {
+                if a.painted > 0 { a.age += std.f32.min(0.1, (now - a.painted).to_f32() / 1.0e9) }
+                a.painted = now
+                if a.face.len() == 0 { a.face = std.Vec.filled<u8>(FACE * FACE * 4, 0) }
+                paint_face(mut a.face, a.age)
+                let id = a.portrait
+                let _ = r.with_window(.Options) { mut w => id = w.replace_image(id, a.face.view_of(), FACE, FACE) }
                 a.portrait = id
+                r.invalidate(.Options)
             }
-            r.invalidate_all()
         }
         if a.quit { r.request_quit() }
         a.hunting()
@@ -397,10 +408,6 @@ fn App.renewing(mut a: App, asks: std.sync.Channel<u8>, news: std.sync.Channel<N
     if a.stay.out || a.options || a.dragging || a.paused is .Some(_) || a.eating is .Some(_) || a.queue.len() > 0 || a.hunt.trail.len() > 0 || a.changed { return }
     a.renew = true
     a.quit = true
-}
-
-fn portrait(path: str) -> Option<image.Image> needs { std.sys.Fs } {
-    try { .Some(image.decode(std.sys.Fs.read(path)?.view_of(), image.Caps.default())?) } catch { _ => .None }
 }
 
 fn text_from(ask: (mut [u8]) -> i64) -> str {

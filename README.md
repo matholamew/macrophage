@@ -144,6 +144,7 @@ runs for `main` alone. On a free account GitHub can only limit them like that in
 | `recipe.blood`, `quantize.blood`, `png.blood` | turning pictures into other pictures |
 | `update.blood` | finding, checking and installing a newer version |
 | `view.blood` | labels and the options window |
+| `portrait.blood` | the living cell in the settings window, worked out without the graphics card |
 | `cell_mac.m`, `cell_win.c`, `cell_linux.c` | menu bar or tray, dragging, shortcut, folder watching, drawing the cell, for each system |
 
 ## Limits

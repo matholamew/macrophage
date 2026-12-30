@@ -85,7 +85,7 @@ static int g_px, g_py, g_pw, g_ph;     // the window, in pixels
 static float g_scale = 1;
 static int32_t g_corner;
 static bool g_replace = true, g_shown, g_over, g_moving, g_carrying, g_drags, g_dragged;
-static Box g_result_box, g_button_box;
+static Box g_result_box, g_button_box, g_card_box;
 static wchar_t *g_result;
 
 static bool in(Box b, float x, float y) { return x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h; }
@@ -351,6 +351,7 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
     float half = food[2];
     g_result_box = (Box){ food[0] - half * g_ratio[2][0], food[1] - half * g_ratio[2][1], half * g_ratio[2][0] * 2, half * g_ratio[2][1] * 2 };
     g_button_box = (Box){ food[10], food[11], food[12], food[13] };
+    g_card_box = (Box){ food[16], food[17], food[18], food[19] };
     bool card = g_result && food[19] > 0, down = g_over || g_moving || (g_dragged && left_down());
     if (!down) g_dragged = false;
     int x = g_px, y = g_py;
@@ -688,7 +689,7 @@ void mg_drags(int32_t on) { g_drags = on != 0; }
 
 static LRESULT CALLBACK on_message(HWND w, UINT m, WPARAM a, LPARAM b) {
     static POINT from, corner;
-    static bool armed;
+    static bool armed, tap, pic;
     if (m == g_bar_made && m) { show_icon(NIM_ADD); return 0; }
     switch (m) {
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
@@ -698,12 +699,15 @@ static LRESULT CALLBACK on_message(HWND w, UINT m, WPARAM a, LPARAM b) {
         GetCursorPos(&from);
         lock();
         float x = (float)(from.x - g_px) / g_scale, y = (float)(from.y - g_py) / g_scale;
-        bool tap = in(g_button_box, x, y);
-        armed = !tap && g_result && in(g_result_box, x, y);
-        g_moving = !tap && !armed;
+        // The card grows under the pointer, so a quick hand may hold any part of it: all of it can be
+        // dragged out, and a button counts only when it is let go without having moved.
+        tap = in(g_button_box, x, y);
+        pic = !tap && g_result && in(g_result_box, x, y);
+        armed = tap || pic || (g_result && in(g_card_box, x, y));
+        g_moving = !armed;
         corner = (POINT){ g_px, g_py };
         unlock();
-        if (tap) post("tap"); else SetCapture(w);
+        SetCapture(w);
         return 0;
     }
     case WM_MOUSEMOVE: {
@@ -717,7 +721,7 @@ static LRESULT CALLBACK on_message(HWND w, UINT m, WPARAM a, LPARAM b) {
     }
     case WM_LBUTTONUP:
         ReleaseCapture();
-        if (armed) post("dismiss");
+        if (armed && (tap || pic)) post(tap ? "tap" : "dismiss");
         armed = false;
         return 0;
     case WM_CAPTURECHANGED: lock(); g_moving = false; unlock(); return 0;

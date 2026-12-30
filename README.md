@@ -32,6 +32,18 @@ In the menu bar icon, with Control+Option+M, or by right-clicking the cell. They
 
 "Pause for an hour" is in the menu.
 
+## Open it the first time
+
+Macrophage is not signed with an Apple developer account, so your Mac blocks a downloaded copy at first. To allow it:
+
+1. Move Macrophage to your Applications folder and open it. Your Mac says it can't check it. Close that message, and
+   don't choose to move the app to the Trash.
+2. Within an hour, open System Settings, then Privacy & Security, scroll down to Security and choose Open Anyway.
+3. Enter your password.
+
+Only do this for a copy from this repository. If you would rather not, build it yourself, as below: an app built
+on your own Mac opens without this.
+
 ## Build
 
 Needs a Mac with Apple silicon, macOS 15 or later, and Apple's command line tools. The first run downloads the Blood compiler
@@ -63,3 +75,7 @@ It reads PNG, JPG, WebP, BMP, TIFF, TGA and QOI. It cannot read HEIC or write AV
 lossless after the colours are reduced. An animated GIF comes out as one still picture.
 
 Colour reduction is adapted from Transfuse (MIT), see `THIRD_PARTY.txt`.
+
+## License
+
+MIT, see `LICENSE`. The parts made by others keep their own licenses, listed in `THIRD_PARTY.txt`.

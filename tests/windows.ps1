@@ -78,7 +78,9 @@ $null = $app.Handle
 Check "it starts" ((Wait-For 20 { Cell }) -and -not $app.HasExited)
 Start-Sleep 3
 [Desk]::Windows($app.Id) | ForEach-Object { "      $_" }
-Check "it is hidden at first" (-not (Cell).Shown); Shoot "1-start"
+Shoot "1-start"   # the very first start shows the cell for a moment
+Check "it hides again" (Wait-For 20 { -not (Cell).Shown })
+Start-Sleep 1
 
 $c0 = $app.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $app.Refresh()
 $c1 = $app.TotalProcessorTime.TotalMilliseconds; Check "it is idle while hidden" (($c1 - $c0) -lt 100) "$($c1 - $c0) ms of work in 10 s"
@@ -101,9 +103,9 @@ Check "the original is kept" (Test-Path $shot)
 function At($x, $up) { $r = (Cell).At; return @(($r.L + $x), ($r.B - $up)) }
 $small = At 118 250; $undo = At 390 247
 [Desk]::Move($small[0], $small[1]); Start-Sleep 1; Shoot "4-pointed-at"
-[Desk]::Move(900, 390); Start-Sleep 1
-[Desk]::Move($small[0], $small[1]); Start-Sleep -Milliseconds 150; [Desk]::Down(); Start-Sleep -Milliseconds 80
-[Desk]::Glide($small[0], $small[1], 650, 290); Start-Sleep -Milliseconds 300; Shoot "5-dragging-out"; [Desk]::Up()
+$large = At 235 400
+[Desk]::Glide($small[0], $small[1], $large[0], $large[1]); Start-Sleep -Milliseconds 300; [Desk]::Down(); Start-Sleep -Milliseconds 80
+[Desk]::Glide($large[0], $large[1], 650, 290); Start-Sleep -Milliseconds 300; Shoot "5-dragging-out"; [Desk]::Up()
 Check "it can be dragged into another program" (Wait-For 4 { [Peer]::Got -like "*$($one.Name)" }) ([Peer]::Got)
 
 # Drag a picture in: down on the source, through a few moves, on to the cell

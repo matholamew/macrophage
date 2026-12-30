@@ -57,6 +57,17 @@ jobs:
         with: { name: macrophage-windows, path: build/Macrophage }
       - name: Use it on the desktop
         run: powershell -STA -ExecutionPolicy Bypass -File tests\windows.ps1
+      - name: Contact sheet
+        if: always()
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $f = @(Get-ChildItem build\test\*.png | Sort-Object { [int]($_.BaseName -replace '\D.*') }, Name)
+          $s = New-Object Drawing.Bitmap 1536, (384 * [Math]::Ceiling($f.Count / 3)); $g = [Drawing.Graphics]::FromImage($s); $g.InterpolationMode = 'HighQualityBicubic'
+          for ($i = 0; $i -lt $f.Count; $i++) { $p = [Drawing.Image]::FromFile($f[$i].FullName); $g.DrawImage($p, 512 * ($i % 3), 384 * [Math]::Floor($i / 3), 510, 382); $p.Dispose() }
+          $m = New-Object IO.MemoryStream; $s.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
+          "SHEET " + (($f | ForEach-Object Name) -join " ")
+          [Convert]::ToBase64String($m.ToArray()) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { "B64 $_" }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: windows-desktop-test, path: build/test }

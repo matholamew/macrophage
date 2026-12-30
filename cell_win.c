@@ -655,6 +655,8 @@ static void hand_on(void) {
 }
 
 static void copied(void) {
+    // Down now, or pressed since the last time something was copied.
+    bool pressed = GetAsyncKeyState(VK_SNAPSHOT) != 0;
     HWND owner = GetClipboardOwner();
     if (!g_catch || !IsClipboardFormatAvailable(CF_BITMAP)) return;
     // Windows+Print Screen belongs to the desktop's window and is always saved, so its file is enough.
@@ -669,7 +671,7 @@ static void copied(void) {
     // The keys leave a bitmap and nothing else. A program that has quit leaves more, or other things.
     if (key) key = EnumClipboardFormats(0) == CF_BITMAP && !GetClipboardOwner();
     if (f && (key || snip)) b = GetClipboardData(CF_BITMAP);
-    if (b && (snip || screen_sized(b))) IWICImagingFactory_CreateBitmapFromHBITMAP(f, b, NULL, WICBitmapIgnoreAlpha, &got);
+    if (b && (snip || pressed || screen_sized(b))) IWICImagingFactory_CreateBitmapFromHBITMAP(f, b, NULL, WICBitmapIgnoreAlpha, &got);
     CloseClipboard();
     if (got) {
         wchar_t dir[MAX_PATH], path[MAX_PATH * 2];

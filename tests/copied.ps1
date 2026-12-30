@@ -14,6 +14,11 @@ public static class Keys2 {
   [DllImport("user32")] static extern bool EmptyClipboard();
   [DllImport("user32")] static extern bool CloseClipboard();
   [DllImport("user32")] static extern IntPtr SetClipboardData(uint f, IntPtr h);
+  [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+  public struct R { public int L, T, X, B; }
+  [DllImport("user32")] static extern bool GetWindowRect(IntPtr w, out R r);
+  [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w, System.Text.StringBuilder s, int n);
+  public static string Front() { R r; var w = GetForegroundWindow(); GetWindowRect(w, out r); var s = new System.Text.StringBuilder(200); GetClassName(w, s, 200); return s + " " + (r.X - r.L) + "x" + (r.B - r.T); }
   // A picture without an owner, as the keys leave it.
   public static bool Ownerless(IntPtr b) { if (!OpenClipboard(IntPtr.Zero)) return false; EmptyClipboard(); bool ok = SetClipboardData(2, b) != IntPtr.Zero; CloseClipboard(); return ok; }
 }
@@ -43,7 +48,8 @@ Set-ItemProperty "HKCU:\Control Panel\Keyboard" PrintScreenKeyForSnippingEnabled
 Start-App 1
 $n = Count { Press @(0x5B, 0x2C) }; Check "Windows+Print Screen, which copies and saves, is eaten once" ($n -eq 1) $n
 $n = Count { Press @(0x2C) }; Check "Print Screen is eaten once" ($n -eq 1) $n
-$n = Count { Press @(0x12, 0x2C) }; Check "Alt+Print Screen is eaten once" ($n -eq 1) $n
+$n = Count { Press @(0x12, 0x2C); Start-Sleep -Milliseconds 100; $script:size = [Windows.Forms.Clipboard]::GetImage().Size; $script:front = [Keys2]::Front() }; "      picture $size, window in front $front"
+ Check "Alt+Print Screen is eaten once" ($n -eq 1) $n
 $n = Count { Press @(0x5B, 0x10, 0x53); Start-Sleep 3; Drag }; Check "Windows+Shift+S is eaten once" ($n -eq 1) $n
 $last = Results | Sort-Object LastWriteTime | Select-Object -Last 1; "      $($last.Name) $($last.Length)"
 $c = [Windows.Forms.Clipboard]::GetDataObject(); Check "the result takes its place on the clipboard" ($c.GetDataPresent("FileDrop")) ($c.GetFormats($false) -join ", ")

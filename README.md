@@ -6,6 +6,8 @@ picture onto the cell, and it gives back a smaller one in the format you chose.
 **Written in [Blood](https://github.com/anomalyco/blood)** ([blood-lang.org](https://blood-lang.org)), version 0.0.28, with one
 file per system, in Objective-C or C, for the parts Blood does not cover.
 
+Designed and directed by [matholamew](https://github.com/matholamew). Build assisted by AI.
+
 **It stays out of the way.** With nothing to do it is hidden, runs no clock and draws nothing. It comes out when:
 
 - a new screenshot lands in the folder where your computer saves them (it finds that folder itself)

@@ -146,6 +146,15 @@ priv fn choice(mut v: ui.View<Msg>, key: str, text: str, on: bool, move msg: Msg
     }
 }
 
+/// Something to do rather than to pick: white, in a frame.
+priv fn act(mut v: ui.View<Msg>, key: str, text: str, move msg: Msg) {
+    let st = v.style(ui.Style {
+        color: .Some(rgb(WHITE)), hover_color: .Some(rgb(WHITE)), bg: .Some(CLEAR), hover_bg: .Some(rgb(0x1A1A1A)), pressed_bg: .Some(rgb(RULE)),
+        border: .Some(rgb(EDGE)), border_w: 1.0, pad: NONE, font: font(13.0, TYPE), text_align: .Some(.Center),
+    })
+    v.button_box(key, text, .Fixed { pt: wide(text, 13.0) + 24.0 }, .Fixed { pt: 28.0 }, st, msg)
+}
+
 priv fn small(mut v: ui.View<Msg>, key: str, text: str) {
     v.text(key, text, v.style(ui.Style { font: font(12.0, TYPE), color: .Some(rgb(DIM)) }))
 }
@@ -168,7 +177,7 @@ priv fn rule(mut v: ui.View<Msg>, key: str) {
 pub const OPTIONS_W: f32 = 920.0
 pub const OPTIONS_H: f32 = 730.0
 priv const SIDE: f32 = 290.0
-priv const TABS: [str; 4] = ["pictures", "screenshots", "results", "on screen"]
+priv const TABS: [str; 4] = ["catch", "convert", "save", "app"]
 
 pub fn options_view(a: App, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style { bg: .Some(rgb(PAPER)) })
@@ -194,7 +203,7 @@ pub fn options_view(a: App, mut v: ui.View<Msg>) {
             }
             // Scrolls when the window is too short for a tab. Each tab keeps its own place.
             v.scroll("body${a.tab}", ui.Box { w: .Fill, h: .Fill, gap: 18.0 }) { mut v =>
-            if a.tab == 0 { pictures(a.book, a.sure, mut v) } else if a.tab == 1 { screenshots(a.prefs, mut v) } else if a.tab == 2 { results(a, mut v) } else { on_screen(a, mut v) }
+            if a.tab == 0 { catching(a.prefs, mut v) } else if a.tab == 1 { converting(a.book, a.sure, mut v) } else if a.tab == 2 { saving(a, mut v) } else { about_app(a, mut v) }
             v.rect("end", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 10.0 } })
             }
         }
@@ -217,7 +226,7 @@ priv fn tab(mut v: ui.View<Msg>, key: str, text: str, on: bool, move msg: Msg) {
 /// What the app calls a saved set of choices.
 priv const KIND: str = "blood type"
 
-priv fn pictures(b: Book, sure: bool, mut v: ui.View<Msg>) {
+priv fn converting(b: Book, sure: bool, mut v: ui.View<Msg>) {
     let r = b.list[b.cur]
     // Long names go two to a line.
     let all: f32 = 0.0
@@ -268,20 +277,14 @@ priv fn pictures(b: Book, sure: bool, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn screenshots(p: Prefs, mut v: ui.View<Msg>) {
+/// What the cell comes out for.
+priv fn catching(p: Prefs, mut v: ui.View<Msg>) {
     setting(mut v, "auto", "new screenshots", if p.auto { "eaten as soon as you take them." } else { "left alone. you can still drag pictures in." }) { mut v =>
         let q = p
         q.auto = true
         choice(mut v, "on", "catch", p.auto, .Choose(q))
         q.auto = false
         choice(mut v, "off", "ignore", !p.auto, .Choose(q))
-    }
-    setting(mut v, "trash", "the original", if p.trash { "goes to the trash once the small one is saved. dragged pictures are always kept." } else { "stays where it is." }) { mut v =>
-        let q = p
-        q.trash = false
-        choice(mut v, "keep", "keep", !p.trash, .Choose(q))
-        q.trash = true
-        choice(mut v, "bin", "trash", p.trash, .Choose(q))
     }
     setting(mut v, "skip", "skip small ones", if p.skip == 0 { "every screenshot is eaten, whatever its size." } else { "screenshots under ${p.skip} kb are left alone." }) { mut v =>
         for s in [0u64, 50, 100, 250] {
@@ -290,9 +293,17 @@ priv fn screenshots(p: Prefs, mut v: ui.View<Msg>) {
             choice(mut v, "s$s", if s == 0 { "never" } else { "under $s kb" }, p.skip == s, .Choose(q))
         }
     }
+    setting(mut v, "drag", "when you drag a picture", if p.drag { "the cell comes out to catch it." } else { "the cell stays hidden. open it from ${if on_mac() { "the menu bar" } else { "its icon" }}." }) { mut v =>
+        let q = p
+        q.drag = true
+        choice(mut v, "on", "come out", p.drag, .Choose(q))
+        q.drag = false
+        choice(mut v, "off", "stay hidden", !p.drag, .Choose(q))
+    }
 }
 
-priv fn results(a: App, mut v: ui.View<Msg>) {
+/// Where the results go, and what becomes of the original.
+priv fn saving(a: App, mut v: ui.View<Msg>) {
     let p = a.prefs
     setting(mut v, "copy", "clipboard", if p.copy { "each result is copied, ready to paste." } else { "the clipboard is left alone. point at a finished picture to copy it." }) { mut v =>
         let q = p
@@ -316,13 +327,21 @@ priv fn results(a: App, mut v: ui.View<Msg>) {
         v.field("pattern", "file name", a.pattern, ui.FieldSpec { w: .Fixed { pt: 340.0 }, style: st }) { move s => Msg.Name(s) }
         small(mut v, "eg", "screenshot 12.png becomes ${named(a.pattern, "screenshot 12", "2026-12-30", "09.41.07")}.${if a.book.list[a.book.cur].form == .Same { "png" } else { a.book.list[a.book.cur].form.word() }}")
     }
+    setting(mut v, "trash", "the original", if p.trash { "goes to the trash once the small one is saved. dragged pictures are always kept." } else { "stays where it is." }) { mut v =>
+        let q = p
+        q.trash = false
+        choice(mut v, "keep", "keep", !p.trash, .Choose(q))
+        q.trash = true
+        choice(mut v, "bin", "trash", p.trash, .Choose(q))
+    }
 }
 
 priv fn short(s: str) -> str { if s.len() > 22 { "${s[0..s.floor_char_boundary(20)]}..." } else { s.clone() } }
 
 priv const CORNERS: [str; 4] = ["bottom left", "bottom right", "top left", "top right"]
 
-priv fn on_screen(a: App, mut v: ui.View<Msg>) {
+/// Where the cell lives, and how it stays up to date.
+priv fn about_app(a: App, mut v: ui.View<Msg>) {
     let p = a.prefs
     let login = a.login
     v.row("where", ui.Box { gap: 24.0, align: .Center }) { mut v =>
@@ -338,13 +357,6 @@ priv fn on_screen(a: App, mut v: ui.View<Msg>) {
             small(mut v, "help", "${CORNERS[p.corner]}. click another to move the cell.")
         }
     }
-    setting(mut v, "drag", "when you drag a picture", if p.drag { "the cell comes out to catch it." } else { "the cell stays hidden. open it from ${if on_mac() { "the menu bar" } else { "its icon" }}." }) { mut v =>
-        let q = p
-        q.drag = true
-        choice(mut v, "on", "come out", p.drag, .Choose(q))
-        q.drag = false
-        choice(mut v, "off", "stay hidden", !p.drag, .Choose(q))
-    }
     setting(mut v, "linger", "finished picture", "how long it hangs on screen. the saved file stays.") { mut v =>
         let names = ["10 seconds", "30 seconds", "a minute", "until i take it"]
         let times: [u64; 4] = [10, 30, 60, 0]
@@ -358,20 +370,36 @@ priv fn on_screen(a: App, mut v: ui.View<Msg>) {
         choice(mut v, "on", "yes", login, if login { .Look } else { .Login })
         choice(mut v, "off", "no", !login, if login { .Login } else { .Look })
     }
-    if a.source is .None { return }
-    setting(mut v, "update", "updates", a.update_text()) { mut v =>
+    if a.source is .None {
+        if on_mac() && KEY != "" { setting(mut v, "version", "version $VERSION", "this copy can't update itself. move macrophage to applications and open it from there.") { mut v => () } }
+        return
+    }
+    setting(mut v, "update", "updates", if p.update { "a newer version takes over by itself while the cell is hidden." } else { "nothing changes until you check." }) { mut v =>
         let q = p
         q.update = true
         choice(mut v, "on", "automatic", p.update, .Choose(q))
         q.update = false
         choice(mut v, "off", "off", !p.update, .Choose(q))
     }
+    setting(mut v, "version", "version $VERSION", a.update_text()) { mut v =>
+        if a.fresh != "" { choice(mut v, "renew", "restart to update", true, .Renew) }
+        else { act(mut v, "check", "check for updates", if a.busy() { .Look } else { .Check }) }
+    }
 }
 
+priv fn App.busy(a: App) -> bool { a.looking || a.asked }
+
+/// Where things stand with a newer version.
 pub fn App.update_text(a: App) -> str {
-    if newer(a.refused, VERSION) { "version ${a.refused} could not be put in place here. get it from macrophage.app." }
-    else if a.prefs.update { "version $VERSION. a newer one takes over while the cell is hidden." }
-    else { "version $VERSION. it stays until you replace it yourself." }
+    if a.fresh != "" { if a.now { "restarting as soon as this picture is done." } else { "version ${a.fresh} is ready." } }
+    else if a.busy() && a.found != "" { "found version ${a.found}. getting it..." }
+    else if a.busy() { "looking..." }
+    else if newer(a.refused, VERSION) { "version ${a.refused} could not be put in place here. get it from macrophage.app." }
+    else if a.answer == .Failed { if a.found != "" { "version ${a.found} could not be downloaded. try again in a while." } else { "could not check. is this computer online?" } }
+    else if a.answer == .Newest { "this is the newest version." }
+    else if a.before != "" && newer(VERSION, a.before) { "just updated from ${a.before}." }
+    else if a.prefs.update { "a newer one shows up here when it is ready." }
+    else { "there may be a newer one." }
 }
 
 priv fn corner(mut v: ui.View<Msg>, p: Prefs, i: u64) {

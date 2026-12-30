@@ -20,7 +20,8 @@ pub struct Offer { version: str, sum: str, file: str }
 /// `tools` is the folder with the computer's own programs.
 pub struct Seat { unit: str, exe: str, work: str, tools: str }
 
-pub enum News { Nothing, Failed, Ready(str) }
+/// `Found` comes before the download, the others end a look.
+pub enum News { Nothing, Failed, Found(str), Ready(str) }
 
 priv const MINUTE: u64 = 60_000_000_000
 /// How long a new version gets to open its window before the old one comes back.
@@ -170,27 +171,28 @@ priv fn fetch(at: Seat, url: str, to: str, seconds: u64, trial: bool, asks: std.
 pub fn tend(from: Source, at: Seat, dir: str, asks: std.sync.Channel<u8>, news: std.sync.Channel<News>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, crypto.Crypto } {
     loop {
         let _ = try { asks.recv()? } catch { _ => return }
-        let _ = news.try_send(look(from, at, dir, asks))
+        let _ = news.try_send(look(from, at, dir, asks, news))
     }
 }
 
-priv fn look(from: Source, at: Seat, dir: str, asks: std.sync.Channel<u8>) -> News needs { std.sys.Fs, std.sys.Process, std.sys.Clock, crypto.Crypto } {
+priv fn look(from: Source, at: Seat, dir: str, asks: std.sync.Channel<u8>, news: std.sync.Channel<News>) -> News needs { std.sys.Fs, std.sys.Process, std.sys.Clock, crypto.Crypto } {
     try {
         if there(at.work) { std.sys.Fs.remove_tree(at.work)? }
         std.sys.Fs.make_dir_all("${at.work}/new")?
-        let ready = get(from, at, dir, asks)
+        let ready = get(from, at, dir, asks, news)
         if ready is .Ready(_) { return ready }
         std.sys.Fs.remove_tree(at.work)?
         ready
     } catch { _ => .Failed }
 }
 
-priv fn get(from: Source, at: Seat, dir: str, asks: std.sync.Channel<u8>) -> News needs { std.sys.Fs, std.sys.Process, std.sys.Clock, crypto.Crypto } {
+priv fn get(from: Source, at: Seat, dir: str, asks: std.sync.Channel<u8>, news: std.sync.Channel<News>) -> News needs { std.sys.Fs, std.sys.Process, std.sys.Clock, crypto.Crypto } {
     let list = "${at.work}/update.txt"
     if !fetch(at, "${from.url}/latest/download/update.txt", list, 60, from.trial, asks) { return .Failed }
     let text = try { std.sys.Fs.read_text(list)? } catch { _ => return .Failed }
     let .Some(o) = read_list(text, from.key, system_name()) else { return .Failed }
     if !newer(o.version, VERSION) || o.version == refused(dir) { return .Nothing }
+    let _ = news.try_send(.Found(o.version.clone()))
     let pack = "${at.work}/${o.file}"
     if !fetch(at, "${from.url}/download/v${o.version}/${o.file}", pack, 1200, from.trial, asks) { return .Failed }
     let sum = try { std.crypto.sha256(std.sys.Fs.read(pack)?.view_of()) } catch { _ => return .Failed }
@@ -310,6 +312,16 @@ priv fn begin(unit: str, exe: str, args: Vec<str>, mark: str, version: str) -> b
 
 /// Starts the newer copy and lets this one end.
 pub fn pass_on(exe: str, args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { begin("", exe, args, "", "") }
+
+/// Leaves word that someone asked for the update, so that the next copy opens the settings and says how it went.
+pub fn come_back(dir: str) needs { std.sys.Fs } { note_in("$dir/back.txt", VERSION) }
+
+/// The version that left word, once, or nothing.
+pub fn came_from(dir: str) -> str needs { std.sys.Fs } {
+    let v = word_in("$dir/back.txt")
+    if v != "" { try { std.sys.Fs.remove("$dir/back.txt")? } catch { _ => () } }
+    v
+}
 
 /// Says that this version's window is up.
 pub fn arrived(dir: str) needs { std.sys.Fs } { if there("$dir/started.txt") { note_in("$dir/started.txt", VERSION) } }

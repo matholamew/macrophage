@@ -55,7 +55,7 @@ extern service Cell {
 @derive(Copy, Eq)
 pub enum Win { Cell, Options }
 
-pub enum Msg { Tick, Look, Close, Use(u64), Shape(Form), Shrink(u64), Size(u64), Quality(u64), Fit(u64), Add, Remove, Choose(Prefs), Tab(u64), Login, Results, Beside(bool), Elsewhere, Name(str) }
+pub enum Msg { Tick, Look, Close, Use(u64), Shape(Form), Shrink(u64), Size(u64), Quality(u64), Fit(u64), Add, Remove, Choose(Prefs), Tab(u64), Login, Results, Beside(bool), Elsewhere, Name(str), Check, Renew }
 
 /// Which system this was built for.
 pub fn on_linux() -> bool { std.os.target_os() == 0u8 }
@@ -64,6 +64,10 @@ pub fn on_windows() -> bool { std.os.target_os() == 2u8 }
 
 /// A picture on its way to the part that draws it: slot 1 or 2, or 3 for the whole result.
 struct Print { slot: i32, img: image.Image, png: Vec<u8> }
+
+/// How a look for a newer version ended, for someone who asked.
+@derive(Copy, Eq)
+pub enum Answer { None, Newest, Failed }
 
 /// How the app ended: the version to put in place now, or nothing.
 struct End { code: u8, renew: str = "" }
@@ -139,7 +143,16 @@ struct App {
     /// When to look for one, and the version that is ready to take over.
     next_look: u64 = 0
     looking: bool = false
+    /// Someone pressed "check for updates", and wants an answer.
+    asked: bool = false
+    /// What there is to say about it: how the last look ended, and the version being fetched.
+    answer: Answer = Answer.None
+    found: str = ""
     fresh: str = ""
+    /// Someone pressed "restart to update". It waits only for the picture being eaten.
+    now: bool = false
+    /// The version this one has just replaced, when that was asked for.
+    before: str = ""
     refused: str = ""
     renew: bool = false
 }
@@ -233,7 +246,7 @@ fn run(move a: App, at: Option<Seat>) -> End needs { std.sys.Fs, std.sys.Stdio, 
     let done = std.sync.Channel.new<Done>(4)
     let prints = std.sync.Channel.new<Print>(8)
     let asks = std.sync.Channel.new<u8>(1)
-    let news = std.sync.Channel.new<News>(1)
+    let news = std.sync.Channel.new<News>(4)
     let from = a.source.clone()
     let dir = a.dir.clone()
     let code: u8 = 0
@@ -323,6 +336,8 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
             if up == 1 { return say("macrophage: already running", 0) }
             if up != 0 { return say("cell: ${trouble()}", 1) }
             arrived(a.dir)
+            a.before = came_from(a.dir)
+            if a.before != "" { a.tab = 3; a.options = true }
             a.next_look = std.sys.Clock.now() + (if a.hurried() { 0 } else { 60_000_000_000 })
             a.login = Cell.login(-1) == 1
             Cell.drags(if a.prefs.drag { 1 } else { 0 })
@@ -393,19 +408,41 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
 /// Whether this is a test of updating, which cannot wait for hours.
 fn App.hurried(a: App) -> bool { if a.source is .Some(s) { s.trial } else { false } }
 
+/// Looks for a newer version now, because someone asked.
+fn App.check(mut a: App) {
+    a.before = ""
+    if a.fresh == "" { a.answer = .None; if !a.looking { a.asked = true } }
+}
+
 /// Asks for a newer version when it is time to, and makes room for one that is ready while nobody
 /// would notice.
 fn App.renewing(mut a: App, asks: std.sync.Channel<u8>, news: std.sync.Channel<News>) needs { std.sys.Clock, std.sys.Fs } {
     if a.source is .None || a.quit { return }
     let now = std.sys.Clock.now()
     if news.try_recv() is .Ok(n) {
-        a.looking = false
-        a.next_look = now + (if a.hurried() { 3_000_000_000 } else { pause_after(n is .Failed) })
-        if n is .Ready(v) { a.fresh = v.clone() }
-        a.refused = refused(a.dir)
+        if n is .Found(v) { a.found = v.clone() } else {
+            a.looking = false
+            a.next_look = now + (if a.hurried() { 3_000_000_000 } else { pause_after(n is .Failed) })
+            a.answer = if n is .Failed { .Failed } else { .Newest }
+            if n is .Ready(v) { a.fresh = v.clone() }
+            a.refused = refused(a.dir)
+        }
+    }
+    if a.fresh == "" {
+        if !a.looking && (a.asked || (a.prefs.update && now >= a.next_look)) {
+            a.looking = asks.try_send(1) is .Ok(_)
+            if a.looking { a.asked = false; a.found = "" }
+        }
+        return
+    }
+    if a.now {
+        if a.eating is .Some(_) || a.queue.len() > 0 || a.changed { return }
+        come_back(a.dir)
+        a.renew = true
+        a.quit = true
+        return
     }
     if !a.prefs.update { return }
-    if a.fresh == "" { if !a.looking && now >= a.next_look { a.looking = asks.try_send(1) is .Ok(_) }; return }
     if a.stay.out || a.options || a.dragging || a.paused is .Some(_) || a.eating is .Some(_) || a.queue.len() > 0 || a.hunt.trail.len() > 0 || a.changed { return }
     a.renew = true
     a.quit = true
@@ -462,6 +499,8 @@ fn App.chosen(mut a: App, id: str) needs { std.sys.Clock, Cell } {
     else if id == "show" { a.stay.show(12.0) }
     else if id == "results" { Cell.open(std.bytes.of_str(if a.into == "" { a.results } else { a.into }).view_of()) }
     else if id == "login" { a.login = Cell.login(if a.login { 0 } else { 1 }) == 1 }
+    else if id == "check" { a.check(); a.tab = 3; a.options = true }
+    else if id == "renew" { a.now = true }
     else if id == "quit" { a.quit = true }
     else if id.starts_with("use") { a.book.cur = std.num.min<u64>(whole(id[3..id.len()]).to_u64(), a.book.list.len() - 1); a.changed = true }
 }
@@ -471,7 +510,8 @@ fn App.menu_text(a: App) -> str {
     let trouble = if a.prefs.auto && a.blind != "" { "\t0\t${a.blind}\n-\n" } else { "" }
     let out = "${trouble}auto\t${bit(a.prefs.auto)}\tcatch new screenshots\ndrag\t${bit(a.prefs.drag)}\tcome out when i drag a picture\n-\n\t0\tturn pictures into\n"
     for i in 0..a.book.list.len() { out = "${out}use$i\t${bit(i == a.book.cur)}\t${a.book.list[i].label().lower()}\n" }
-    "${out}-\noptions\t0\tsettings…\nshow\t0\tshow the cell\nresults\t0\topen the results folder\npause\t${bit(a.paused is .Some(_))}\tpause for an hour\n-\nlogin\t${bit(a.login)}\topen at login\nquit\t0\tquit macrophage"
+    let renew = if a.source is .None { "" } else if a.fresh != "" { "renew\t0\trestart to update\n" } else { "check\t0\tcheck for updates\n" }
+    "${out}-\noptions\t0\tsettings…\nshow\t0\tshow the cell\nresults\t0\topen the results folder\npause\t${bit(a.paused is .Some(_))}\tpause for an hour\n-\nlogin\t${bit(a.login)}\topen at login\n${renew}quit\t0\tquit macrophage"
 }
 
 fn whole(s: str) -> f32 { try { s.parse_u64()?.to_f32() } catch { _ => 0.0 } }
@@ -703,6 +743,8 @@ fn App.on(mut a: App, move msg: Msg) needs { std.sys.Clock, Cell } {
         .Tab(i) => { a.tab = i; return }
         .Login => { a.chosen("login"); return }
         .Results => { a.chosen("results"); return }
+        .Check => { a.check(); return }
+        .Renew => { a.now = true; return }
         .Beside(on) => { a.prefs.beside = on; if !on { a.into = "" } }
         .Elsewhere => { Cell.choose(); return }
         .Name(s) => { a.pattern = s.split("\n")[0].clone() }

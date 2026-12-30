@@ -56,13 +56,12 @@ time. You only need to allow it once, and only do that for a copy from this repo
 
 In the menu bar or tray icon, with Control+Option+M (Ctrl+Alt+M on Windows and Linux), or by right-clicking the cell. They stay as you set them.
 
-- Up to four blood types, each a saved set of choices: format (same, WebP, JPG, PNG), colors, JPG quality, width (a percentage, a number of
-  pixels, or Retina to normal size) and a limit for the size of the file
-- Whether to catch new screenshots, whether to skip small ones, and whether to keep the original (the usual
-  setting) or move it to the Trash once the result is saved
-- Whether each result is copied, which folder it goes in, and its name, with `{name}`, `{date}` and `{time}`
-- Which corner, how long a result stays, whether to come out for a drag, and opening at login
-- Whether newer versions install themselves
+- **catch**: whether to catch new screenshots, whether to skip small ones, and whether to come out for a drag
+- **convert**: up to four blood types, each a saved set of choices: format (same, WebP, JPG, PNG), colors, JPG quality,
+  width (a percentage, a number of pixels, or Retina to normal size) and a limit for the size of the file
+- **save**: whether each result is copied, which folder it goes in, its name, with `{name}`, `{date}` and `{time}`, and
+  whether to keep the original (the usual setting) or move it to the Trash once the result is saved
+- **app**: which corner, how long a result stays, opening at login, and updates
 
 "Pause for an hour" is in the menu.
 
@@ -70,7 +69,10 @@ In the menu bar or tray icon, with Control+Option+M (Ctrl+Alt+M on Windows and L
 
 macrophage asks GitHub for the newest version a minute after it starts and every four hours after that. A newer one is
 fetched, checked and tried, and takes over while the cell is hidden. If it does not open its window within a
-minute, the version before comes back. You can turn this off under "on screen" in the settings.
+minute, the version before comes back. You can turn this off under "app" in the settings.
+
+To be sure, press "check for updates" there or in the menu. When a newer version is ready, the button says "restart to
+update". The settings open again afterwards and say which version you have now.
 
 Each release has a list signed with a secret key (Ed25519), and the app contains the public one. It refuses a list with
 another signature, a file that does not match the list, and anything that is not newer. Your computer's own `curl`

@@ -40,7 +40,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: macrophage-ubuntu, path: build/macrophage* }
       - name: Update from one version to the next
-        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" tests/update.sh
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24 -noreset" tests/update.sh
 
   windows:
     runs-on: windows-2025

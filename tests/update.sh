@@ -2,7 +2,8 @@
 # Lets this build update itself from a pretend release, and checks what comes of it, also when the
 # release is false or broken. For a build machine with a desktop: on Ubuntu it installs the package.
 # Run the build for this system first. On Ubuntu, without a screen:
-#   dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" tests/update.sh
+#   dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24 -noreset" tests/update.sh
+# Without -noreset that screen starts afresh when its last program ends, and turns away one that starts just then.
 # NEXT names a ready-built program that says it is 77.0.0, to save time when only this script changes.
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd -P)

@@ -177,6 +177,11 @@ Check "undo takes the result away" (Wait-For 5 { @(Get-ChildItem $results -Filte
 foreach ($f in 0, 2) { foreach ($k in 0x11, 0x12, 0x4D) { [Desk]::keybd_event($k, 0, $f, [IntPtr]::Zero) } }
 Check "the shortcut opens the settings" (Wait-For 6 { [Desk]::Windows($app.Id) | Where-Object { $_.Title -like "*settings*" -and $_.Shown } })
 Start-Sleep 2; Shoot "8-settings"
+# How many places on the settings window differ between now and a second later
+function Look { $r = (Settings | Select-Object -First 1).At; $b = New-Object Drawing.Bitmap ($r.X - $r.L), ($r.B - $r.T); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.L, $r.T, 0, 0, $b.Size); $g.Dispose(); $b }
+$one = Look; Start-Sleep 1; $two = Look; $n = 0
+for ($y = 0; $y -lt $one.Height; $y += 4) { for ($x = 0; $x -lt $one.Width; $x += 4) { if ($one.GetPixel($x, $y) -ne $two.GetPixel($x, $y)) { $n++ } } }
+Check "the cell in the settings moves" ($n -gt 100) "$n places differ"
 Check "the settings close" (Close-Settings); Start-Sleep 1
 $second = Start-Process $exe -PassThru; $null = $second.Handle
 Check "a second start leaves the first one alone" ($second.WaitForExit(8000) -and -not $app.HasExited) "exit code $($second.ExitCode)"

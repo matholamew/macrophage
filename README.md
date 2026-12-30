@@ -11,6 +11,8 @@ Designed and directed by [matholamew](https://github.com/matholamew). Build assi
 **It stays out of the way.** With nothing to do it is hidden, runs no clock and draws nothing. It comes out when:
 
 - a new screenshot lands in the folder where your computer saves them (it finds that folder itself)
+- on Windows, also when you take a screenshot that is only copied: Print Screen, Alt+Print Screen or Windows+Shift+S.
+  Other pictures you copy are left alone
 - you start dragging a picture in another app
 - you pick "show the cell" in its menu
 

@@ -57,6 +57,8 @@ jobs:
       - run: .\build-windows.ps1
       - uses: actions/upload-artifact@v4
         with: { name: macrophage-windows, path: build/Macrophage }
+      - name: Take screenshots that are only copied
+        run: powershell -STA -ExecutionPolicy Bypass -File tests/copied.ps1
       - name: Use it on the desktop
         run: powershell -STA -ExecutionPolicy Bypass -File tests\windows.ps1
       - name: Update from one version to the next

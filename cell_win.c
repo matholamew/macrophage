@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wincodec.h>
 
 extern void blood_win_wake_ui(void);
 extern void *blood_win_hwnd_for_host(uint64_t host);
@@ -516,6 +517,203 @@ static LRESULT copy_file(const wchar_t *path) {
     return 0;
 }
 
+// ---- Screenshots that are only copied ----
+
+// Windows saves few screenshots: Print Screen and Alt+Print Screen only copy, and so does Windows+Shift+S
+// on Windows 10. Such a picture is written to a file of our own and handed to the cell. Other copied
+// pictures are left alone, and nothing is read before it is clear that it is a screenshot.
+static volatile bool g_catch;
+static bool g_snip_front, g_snip_used;   // the snipping screen is in front; its picture was dealt with
+static ULONGLONG g_snip_left;
+// The latest catches. Windows or another program may save the same picture a moment later.
+typedef struct { uint64_t when, look; } Caught;
+static Caught g_caught[8];
+static uint32_t g_caught_n;
+static wchar_t *g_wait;                  // caught, but it may still turn up as a file
+enum { WAIT_FOR_FILE = 8, WAIT_MS = 1500 };
+
+static uint64_t ticks(FILETIME t) { return (uint64_t)t.dwHighDateTime << 32 | t.dwLowDateTime; }
+static uint64_t now_ticks(void) { FILETIME t; GetSystemTimeAsFileTime(&t); return ticks(t); }
+
+static bool program_is(HWND w, const wchar_t *const *names) {
+    DWORD pid = 0, n = MAX_PATH;
+    wchar_t path[MAX_PATH] = { 0 };
+    if (w) GetWindowThreadProcessId(w, &pid);
+    HANDLE h = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : NULL;
+    if (!h) return false;
+    BOOL ok = QueryFullProcessImageNameW(h, 0, path, &n);
+    CloseHandle(h);
+    const wchar_t *cut = ok ? wcsrchr(path, L'\\') : NULL;
+    for (; cut && *names; names++) if (!_wcsicmp(cut + 1, *names)) return true;
+    return false;
+}
+static const wchar_t *const kSnippers[] = { L"ScreenClippingHost.exe", L"SnippingTool.exe", L"ScreenSketch.exe", NULL };
+// Windows' own clipboard service holds what the snipping screen copies.
+static const wchar_t *const kSnipOwners[] = { L"svchost.exe", L"ScreenClippingHost.exe", L"SnippingTool.exe", L"ScreenSketch.exe", NULL };
+
+static void CALLBACK fronted(HWINEVENTHOOK h, DWORD e, HWND w, LONG o, LONG c, DWORD t, DWORD ms) {
+    (void)h; (void)e; (void)o; (void)c; (void)t; (void)ms;
+    if (!g_catch) return;
+    bool snip = program_is(w, kSnippers);
+    if (snip && !g_snip_front) g_snip_used = false;
+    if (!snip && g_snip_front) g_snip_left = GetTickCount64();
+    g_snip_front = snip;
+}
+
+// Print Screen gives the whole desktop, Alt+Print Screen the window in front, less its unseen edges.
+static bool screen_sized(HBITMAP b) {
+    BITMAP m;
+    RECT r;
+    if (!GetObjectW(b, sizeof m, &m)) return false;
+    if (m.bmWidth == GetSystemMetrics(SM_CXVIRTUALSCREEN) && m.bmHeight == GetSystemMetrics(SM_CYVIRTUALSCREEN)) return true;
+    if (!GetWindowRect(GetForegroundWindow(), &r)) return false;
+    long w = r.right - r.left - m.bmWidth, h = r.bottom - r.top - m.bmHeight;
+    return w >= 0 && w <= 48 && h >= 0 && h <= 48;
+}
+
+// What a picture looks like, without what is see-through, so that two files of it can be told to be the same.
+static uint64_t look_of(IWICImagingFactory *f, IWICBitmapSource *from) {
+    IWICBitmapSource *plain = NULL;
+    UINT w = 0, h = 0;
+    uint64_t sum = 0;
+    (void)f;
+    if (FAILED(WICConvertBitmapSource(&GUID_WICPixelFormat24bppBGR, from, &plain))) return 0;
+    if (SUCCEEDED(IWICBitmapSource_GetSize(plain, &w, &h)) && w && h && w < 65536) {
+        UINT row = w * 3;
+        uint8_t *line = malloc(row);
+        sum = 1469598103934665603ull ^ ((uint64_t)w << 32 | h);
+        for (UINT y = 0; y < h; y++) {
+            WICRect at = { 0, (INT)y, (INT)w, 1 };
+            if (FAILED(IWICBitmapSource_CopyPixels(plain, &at, row, row, line))) { sum = 0; break; }
+            for (UINT i = 0; i < row; i++) sum = (sum ^ line[i]) * 1099511628211ull;
+        }
+        free(line);
+    }
+    IWICBitmapSource_Release(plain);
+    return sum;
+}
+
+static IWICImagingFactory *pictures(void) {
+    IWICImagingFactory *f = NULL;
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);   // does nothing on a thread that has done this already
+    return SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&f)) ? f : NULL;
+}
+
+static uint64_t look_of_file(const wchar_t *path) {
+    IWICImagingFactory *f = pictures();
+    IWICBitmapDecoder *d = NULL;
+    IWICBitmapFrameDecode *one = NULL;
+    uint64_t sum = 0;
+    if (f && SUCCEEDED(IWICImagingFactory_CreateDecoderFromFilename(f, path, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d)) && SUCCEEDED(IWICBitmapDecoder_GetFrame(d, 0, &one))) sum = look_of(f, (IWICBitmapSource *)one);
+    if (one) IWICBitmapFrameDecode_Release(one);
+    if (d) IWICBitmapDecoder_Release(d);
+    if (f) IWICImagingFactory_Release(f);
+    return sum;
+}
+
+static bool write_png(IWICImagingFactory *f, IWICBitmapSource *from, const wchar_t *path) {
+    IWICStream *s = NULL;
+    IWICBitmapEncoder *e = NULL;
+    IWICBitmapFrameEncode *one = NULL;
+    bool ok = SUCCEEDED(IWICImagingFactory_CreateStream(f, &s)) && SUCCEEDED(IWICStream_InitializeFromFilename(s, path, GENERIC_WRITE))
+        && SUCCEEDED(IWICImagingFactory_CreateEncoder(f, &GUID_ContainerFormatPng, NULL, &e)) && SUCCEEDED(IWICBitmapEncoder_Initialize(e, (IStream *)s, WICBitmapEncoderNoCache))
+        && SUCCEEDED(IWICBitmapEncoder_CreateNewFrame(e, &one, NULL)) && SUCCEEDED(IWICBitmapFrameEncode_Initialize(one, NULL))
+        && SUCCEEDED(IWICBitmapFrameEncode_WriteSource(one, from, NULL)) && SUCCEEDED(IWICBitmapFrameEncode_Commit(one)) && SUCCEEDED(IWICBitmapEncoder_Commit(e));
+    if (one) IWICBitmapFrameEncode_Release(one);
+    if (e) IWICBitmapEncoder_Release(e);
+    if (s) IWICStream_Release(s);
+    if (!ok) DeleteFileW(path);
+    return ok;
+}
+
+// Our own copies are kept for a day, so that undo and another recipe still work on them.
+static bool own_folder(wchar_t *dir) {
+    DWORD n = GetTempPathW(MAX_PATH - 80, dir);
+    if (!n || n > MAX_PATH - 80) return false;
+    wcscat(dir, L"macrophage");
+    return CreateDirectoryW(dir, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
+}
+static void clear_old(void) {
+    wchar_t dir[MAX_PATH], one[MAX_PATH * 2];
+    WIN32_FIND_DATAW d;
+    if (!own_folder(dir)) return;
+    _snwprintf(one, MAX_PATH * 2, L"%ls\\Screenshot *.png", dir);
+    HANDLE h = FindFirstFileW(one, &d);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do if (now_ticks() - ticks(d.ftLastWriteTime) > 24ull * 3600 * 10000000) { _snwprintf(one, MAX_PATH * 2, L"%ls\\%ls", dir, d.cFileName); DeleteFileW(one); } while (FindNextFileW(h, &d));
+    FindClose(h);
+}
+
+static void hand_on(void) {
+    KillTimer(g_win, WAIT_FOR_FILE);
+    lock();
+    wchar_t *w = g_wait;
+    g_wait = NULL;
+    unlock();
+    if (w) post_own(narrow(w, "shot "));
+    free(w);
+}
+
+static void copied(void) {
+    HWND owner = GetClipboardOwner();
+    if (!g_catch || !IsClipboardFormatAvailable(CF_BITMAP)) return;
+    // Windows+Print Screen belongs to the desktop's window and is always saved, so its file is enough.
+    bool key = !owner && CountClipboardFormats() <= 3;
+    bool snip = owner && (g_snip_front || GetTickCount64() - g_snip_left < 3000) && !g_snip_used && program_is(owner, kSnipOwners);
+    if (!key && !snip) return;
+    int tries = 0;
+    while (!OpenClipboard(g_win)) { if (++tries == 20) return; Sleep(10); }
+    IWICImagingFactory *f = pictures();
+    IWICBitmap *got = NULL;
+    HBITMAP b = NULL;
+    // The keys leave a bitmap and nothing else. A program that has quit leaves more, or other things.
+    if (key) key = EnumClipboardFormats(0) == CF_BITMAP && !GetClipboardOwner();
+    if (f && (key || snip)) b = GetClipboardData(CF_BITMAP);
+    if (b && (snip || screen_sized(b))) IWICImagingFactory_CreateBitmapFromHBITMAP(f, b, NULL, WICBitmapIgnoreAlpha, &got);
+    CloseClipboard();
+    if (got) {
+        wchar_t dir[MAX_PATH], path[MAX_PATH * 2];
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        if (snip) g_snip_used = true;
+        clear_old();
+        if (own_folder(dir)) {
+            _snwprintf(path, MAX_PATH * 2, L"%ls\\Screenshot %04d-%02d-%02d %02d%02d%02d.png", dir, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+            // Two in one second would get the same name.
+            if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) _snwprintf(wcsrchr(path, L'.'), 10, L" %03d.png", t.wMilliseconds);
+            Caught c = { now_ticks(), look_of(f, (IWICBitmapSource *)got) }, before = g_caught[(g_caught_n + 7) % 8];
+            // A key held down copies the same screen again and again.
+            bool again = c.look && c.look == before.look && c.when - before.when < 20000000;
+            if (!again && write_png(f, (IWICBitmapSource *)got, path)) {
+                hand_on();
+                lock();
+                g_caught[g_caught_n++ % 8] = c;
+                g_wait = _wcsdup(path);
+                unlock();
+                SetTimer(g_win, WAIT_FOR_FILE, WAIT_MS, NULL);
+            }
+        }
+        IWICBitmap_Release(got);
+    }
+    if (f) IWICImagingFactory_Release(f);
+}
+
+// A screenshot has turned up as a file. While its copy still waits, the file takes its place. Once the
+// copy was handed on, the file is the same picture again. `made` is when the file was made.
+static bool had_already(const wchar_t *path, uint64_t made) {
+    Caught near_by[8];
+    int n = 0;
+    lock();
+    bool waiting = g_wait != NULL;
+    for (int i = 0; i < 8; i++) if (g_caught[i].when && g_caught[i].look && made + 50000000ull > g_caught[i].when && made < g_caught[i].when + 150000000ull) near_by[n++] = g_caught[i];
+    if (waiting) { free(g_wait); g_wait = NULL; g_caught[(g_caught_n - 1) % 8].when = 0; }
+    unlock();
+    if (waiting || !n) return false;
+    uint64_t look = look_of_file(path);
+    for (int i = 0; i < n; i++) if (look && near_by[i].look == look) return true;
+    return false;
+}
+
 // ---- The Recycle Bin ----
 
 // Where each file went that this app put there, so that undo can bring it back.
@@ -725,7 +923,8 @@ static LRESULT CALLBACK on_message(HWND w, UINT m, WPARAM a, LPARAM b) {
         armed = false;
         return 0;
     case WM_CAPTURECHANGED: lock(); g_moving = false; unlock(); return 0;
-    case WM_TIMER: if (a == LOOK_FOR_DRAG) look_for_drag(); return 0;
+    case WM_TIMER: if (a == LOOK_FOR_DRAG) look_for_drag(); else if (a == WAIT_FOR_FILE) hand_on(); return 0;
+    case WM_CLIPBOARDUPDATE: copied(); return 0;
     case WM_HOTKEY: case TELL_SETTINGS: post(m == WM_HOTKEY ? "options" : "menu options"); return 0;
     case WM_SETTINGCHANGE: if (b && !wcscmp((const wchar_t *)b, L"ImmersiveColorSet")) show_icon(NIM_MODIFY); return 0;
     case WM_DISPLAYCHANGE: g_replace = true; return 0;
@@ -754,6 +953,9 @@ static DWORD WINAPI own_thread(void *ready) {
         RegisterDragDrop(g_win, &g_in);
         RegisterHotKey(g_win, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'M');
         SetWinEventHook(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART, NULL, held, 0, 0, WINEVENT_OUTOFCONTEXT);
+        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, fronted, 0, 0, WINEVENT_OUTOFCONTEXT);
+        AddClipboardFormatListener(g_win);
+        clear_old();
         show_icon(NIM_ADD);
         atexit(leave);
     }
@@ -852,6 +1054,7 @@ int32_t mg_watch(const uint8_t *p, size_t n) {
     if (g_change != INVALID_HANDLE_VALUE) FindCloseChangeNotification(g_change);
     g_waiting = NULL;
     g_change = INVALID_HANDLE_VALUE;
+    g_catch = n > 0;
     if (!n) return 0;
     wchar_t *w = wide_path(p, n);
     g_change = FindFirstChangeNotificationW(w, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE);
@@ -867,12 +1070,12 @@ int32_t mg_shot(const uint8_t *p, size_t n) {
     HANDLE f = ok ? CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL) : INVALID_HANDLE_VALUE;
     bool busy = ok && f == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
     if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    uint64_t a = now_ticks(), b = ok ? ticks(d.ftCreationTime) : 0;
+    int32_t r = ok && (a < b || a - b < 300ull * 10000000) ? busy ? 2 : 1 : 0;
+    // A file still being written is asked about again.
+    if (r == 1 && had_already(w, b)) r = 0;
     free(w);
-    if (!ok) return 0;
-    FILETIME now;
-    GetSystemTimeAsFileTime(&now);
-    uint64_t a = (uint64_t)now.dwHighDateTime << 32 | now.dwLowDateTime, b = (uint64_t)d.ftCreationTime.dwHighDateTime << 32 | d.ftCreationTime.dwLowDateTime;
-    return a < b || a - b < 300ull * 10000000 ? busy ? 2 : 1 : 0;
+    return r;
 }
 
 static const wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";

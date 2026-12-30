@@ -22,7 +22,8 @@ extern service Cell {
     fn frames() -> u64 = "mg_frames";
     /// The folder where the computer puts screenshots.
     fn folder(mut out: [u8]) -> i64 = "mg_folder";
-    /// Sends "stir" whenever something changes in the folder. An empty path stops that.
+    /// Sends "stir" whenever something changes in the folder. Windows also sends "shot PATH" for a
+    /// screenshot that was only copied, in a file of its own. An empty path stops both.
     fn watch(path: [u8]) -> i32 = "mg_watch";
     /// Whether this file is a screenshot, and made just now.
     fn shot(path: [u8]) -> i32 = "mg_shot";
@@ -423,7 +424,7 @@ fn next_event() -> Option<str> needs { Cell } {
     if e == "" { .None } else { .Some(e) }
 }
 
-fn App.event(mut a: App, e: str) needs { std.sys.Clock, Cell } {
+fn App.event(mut a: App, e: str) needs { std.sys.Fs, std.sys.Clock, Cell } {
     let w = e.splitn(" ", 4)
     let spot = a.body.home
     if w.len() > 2 { spot = At { x: whole(w[1]), y: whole(w[2]) } }
@@ -437,13 +438,19 @@ fn App.event(mut a: App, e: str) needs { std.sys.Clock, Cell } {
     else if w[0] == "drag" && a.paused is .None { a.dragging = true; a.note = ""; a.stay.show(1.0) }
     // While a file is being written, the timer decides when to look again: two stirs can be too close.
     else if w[0] == "stir" { if a.hunt.trail.len() == 0 { a.look_now = true } }
+    else if w[0] == "shot" && w.len() > 1 && a.prefs.auto && a.paused is .None {
+        let path = e[5..e.len()].clone()
+        let size = try { std.sys.Fs.stat(path)?.len } catch { _ => 0 }
+        // Its file is not the user's, so there is nothing to throw away, and "beside it" means the screenshot folder.
+        if size > 0 && size >= a.prefs.skip * 1000 { a.order(path, a.book.cur, door(a.body.home), false, a.folder) }
+    }
     else if w[0] == "options" { a.options = !a.options }
     else if w[0] == "gone" { a.note = "that file is gone"; a.stay.show(4.0) }
     else if w[0] == "taken" { a.stay.left = 1.5; a.taken = true }
     else if w[0] == "drop" && w.len() == 4 {
         a.body.scent = .None
         let k = if a.eating is .None { pick(spot, a.body.home, a.book.list.len(), a.book.cur) } else { a.book.cur }
-        a.order(w[3], k, spot, false)
+        a.order(w[3], k, spot, false, folder_of(w[3]))
     } else if w[0] == "menu" && w.len() > 1 { a.chosen(w[1]) }
 }
 
@@ -469,9 +476,12 @@ fn App.menu_text(a: App) -> str {
 
 fn whole(s: str) -> f32 { try { s.parse_u64()?.to_f32() } catch { _ => 0.0 } }
 
-fn App.order(mut a: App, path: str, k: u64, spot: At, shot: bool) needs { std.sys.Clock } {
+fn folder_of(path: str) -> str { try { std.path.parent(path)?.clone() } catch { _ => "" } }
+
+/// `near` is the folder that counts as the original's.
+fn App.order(mut a: App, path: str, k: u64, spot: At, shot: bool, near: str) needs { std.sys.Clock } {
     let usual = if a.into == "" { a.results.clone() } else { a.into.clone() }
-    let into = if a.prefs.beside { try { std.path.parent(path)?.clone() } catch { _ => usual } } else { usual }
+    let into = if a.prefs.beside && near != "" { near.clone() } else { usual }
     let (day, time) = stamp_now()
     let name = named(a.pattern, stem(base(path)), day, time)
     a.queue.push(Job { path: path.clone(), into, name, recipe: a.book.list[k], spot, shot })
@@ -507,7 +517,11 @@ fn App.forget(mut a: App) { a.result = .None; a.outcome = .None; a.last = .None;
 
 /// Stops for an hour, or carries on. What was put in the folder meanwhile stays uneaten.
 fn App.pause(mut a: App) needs { std.sys.Clock, Cell } {
-    if a.paused is .Some(_) { a.paused = .None; a.hunt.ready = false; a.look_now = true } else { a.paused = .Some(std.sys.Clock.now() + 3_600_000_000_000) }
+    if a.paused is .Some(_) { a.paused = .None; a.hunt.ready = false; a.look_now = true } else {
+        a.paused = .Some(std.sys.Clock.now() + 3_600_000_000_000)
+        // Then nobody looks at the clipboard either. Carrying on starts the watch again.
+        if on_windows() { let _ = Cell.watch(std.bytes.of_str("").view_of()) }
+    }
 }
 
 fn show_word() -> str { if on_mac() { "show in finder" } else if on_windows() { "show in explorer" } else { "show in files" } }
@@ -666,7 +680,7 @@ fn App.hunting(mut a: App) needs { std.sys.Fs, std.sys.Clock, Cell } {
         if size > 0 && size < a.prefs.skip * 1000 { continue }
         sights.push(Sight { name: n.clone(), size })
     }
-    for n in a.hunt.look(sights) { a.order("${a.folder}/$n", a.book.cur, door(a.body.home), true) }
+    for n in a.hunt.look(sights) { a.order("${a.folder}/$n", a.book.cur, door(a.body.home), true, a.folder) }
 }
 
 fn App.choose(mut a: App, p: Prefs) needs { Cell } {

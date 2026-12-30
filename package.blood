@@ -16,6 +16,6 @@ Package {
         symbols: ["mg_attach", "mg_pose", "mg_picture", "mg_result", "mg_poll", "mg_error", "mg_frames", "mg_folder", "mg_watch", "mg_shot", "mg_trash", "mg_menu", "mg_place", "mg_open", "mg_login", "mg_drags", "mg_fonts", "mg_copy", "mg_reveal", "mg_untrash", "mg_choose", "mg_pixels", "mg_stock", "mg_hide"]
         macos: Link { c_sources: ["cell_mac.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "Metal", "QuartzCore", "ImageIO", "CoreGraphics", "Carbon", "ServiceManagement"] }
         linux: Link { c_sources: ["cell_linux.c"], c_flags: ["-std=c23", "-I/usr/local/include"], libs: ["xcb", "xcb-randr", "xcb-shape", "xcb-xfixes", "systemd", "wgpu_native"], ld_flags: ["-L/usr/local/lib", "-Wl,-rpath,/usr/local/lib"] }
-        windows: Link { c_sources: ["cell_win.c"], c_flags: ["-std=c23", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"], libs: ["d3d11", "dxgi", "d3dcompiler", "dxguid", "ole32", "oleaut32", "uuid", "shell32", "shlwapi", "advapi32", "user32", "gdi32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { c_sources: ["cell_win.c"], c_flags: ["-std=c23", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"], libs: ["d3d11", "dxgi", "d3dcompiler", "dxguid", "ole32", "oleaut32", "uuid", "shell32", "shlwapi", "advapi32", "user32", "gdi32", "windowscodecs"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

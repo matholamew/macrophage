@@ -613,6 +613,22 @@ static bool unseen(xcb_window_t w) {
     return yes;
 }
 
+// After a restart no window is known yet, though the desktop may have forgotten already. It keeps two,
+// unmapped while unused, straight under the root, and answers through either.
+static xcb_window_t find_bridge(void) {
+    xcb_window_t found = 0;
+    xcb_query_tree_reply_t *t = xcb_query_tree_reply(g_x, xcb_query_tree(g_x, g_screen->root), NULL);
+    xcb_window_t *all = t ? xcb_query_tree_children(t) : NULL;
+    for (int i = 0; t && !found && i < xcb_query_tree_children_length(t); i++) {
+        if (!unseen(all[i])) continue;
+        xcb_get_property_reply_t *r = prop(all[i], g_atom[A_AWARE], false);
+        if (r && r->format == 32 && r->value_len && *(uint32_t *)xcb_get_property_value(r) >= 3) found = all[i];
+        free(r);
+    }
+    free(t);
+    return found;
+}
+
 // The window under the pointer that takes files, and the version of the rules it follows.
 static xcb_window_t taker(int x, int y, uint32_t *version, bool *hidden) {
     xcb_window_t w = g_screen->root;
@@ -631,7 +647,8 @@ static xcb_window_t taker(int x, int y, uint32_t *version, bool *hidden) {
         if (v >= 3) { *version = MIN(v, 5); if (empty) g_bridge = w; return w; }
         if (!empty) program = true;
     }
-    if (!g_wayland || program || !g_bridge) return 0;
+    if (!g_wayland || program) return 0;
+    if (!g_bridge && !(g_bridge = find_bridge())) return 0;
     *hidden = true;
     *version = 5;
     return g_bridge;

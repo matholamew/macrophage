@@ -38,7 +38,7 @@ public static class Peer {
   public static volatile string Got = ""; public static volatile string Ended = "";
   public static void Start(string file) {
     var t = new Thread(() => {
-      var f = new Form { Text = "Peer", FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Location = new Point(480, 0), Size = new Size(540, 420), BackColor = Color.SteelBlue };
+      var f = new Form { TopMost = true, Text = "Peer", FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Location = new Point(480, 0), Size = new Size(540, 420), BackColor = Color.SteelBlue };
       var a = new Label { Text = "SOURCE", BackColor = Color.White, Bounds = new Rectangle(40, 40, 160, 90) };
       var b = new Label { Text = "TARGET", BackColor = Color.White, Bounds = new Rectangle(40, 200, 260, 160), AllowDrop = true };
       a.MouseDown += (s, e) => { Ended = a.DoDragDrop(new DataObject(DataFormats.FileDrop, new[] { file }), DragDropEffects.Copy).ToString(); };
@@ -55,6 +55,8 @@ $script:bad = 0
 function Check($what, $ok, $more = "") { if ($ok) { "ok    $what  $more" } else { "FAIL  $what  $more"; $script:bad++ } }
 function Shoot($name) { [Desk]::Shoot((Join-Path $out "$name.png")) }
 function Wait-For($seconds, $that) { $until = (Get-Date).AddSeconds($seconds); while ((Get-Date) -lt $until) { if (& $that) { return $true }; Start-Sleep -Milliseconds 200 }; return $false }
+function Settings { [Desk]::Windows($app.Id) | Where-Object { $_.Title -like "*settings*" -and $_.Shown } }
+function Close-Settings { Settings | ForEach-Object { [Desk]::PostMessage($_.H, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }; Wait-For 5 { -not (Settings) } }
 function Cell { [Desk]::Windows($app.Id) | Where-Object { $_.Class -eq "MacrophageCell" } | Select-Object -First 1 }
 function Picture($to) {
     $b = New-Object Drawing.Bitmap 1200, 800; $g = [Drawing.Graphics]::FromImage($b)
@@ -126,12 +128,15 @@ Check "undo takes the result away" (Wait-For 5 { @(Get-ChildItem $results).Count
 foreach ($f in 0, 2) { foreach ($k in 0x11, 0x12, 0x4D) { [Desk]::keybd_event($k, 0, $f, [IntPtr]::Zero) } }
 Check "the shortcut opens the settings" (Wait-For 6 { [Desk]::Windows($app.Id) | Where-Object { $_.Title -like "*settings*" -and $_.Shown } })
 Start-Sleep 2; Shoot "8-settings"
-[Desk]::Windows($app.Id) | Where-Object { $_.Title -like "*settings*" } | ForEach-Object { "      $_"; [Desk]::PostMessage($_.H, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
+Check "the settings close" (Close-Settings); Start-Sleep 1
 $second = Start-Process $exe -PassThru; $null = $second.Handle
 Check "a second start leaves the first one alone" ($second.WaitForExit(8000) -and -not $app.HasExited) "exit code $($second.ExitCode)"
-Start-Sleep 1
-[Desk]::Windows($app.Id) | Where-Object { $_.Title -like "*settings*" } | ForEach-Object { [Desk]::PostMessage($_.H, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
-Check "it leaves after a while" (Wait-For 45 { -not (Cell).Shown }); Shoot "9-gone"
+Check "and opens the settings" (Wait-For 6 { Settings }); Start-Sleep 2; Shoot "9-settings-again"
+Check "they close again" (Close-Settings)
+Check "it leaves after a while" (Wait-For 45 { -not (Cell).Shown }); Start-Sleep 1; Shoot "10-gone"
+foreach ($f in 0, 2) { foreach ($k in 0x11, 0x12, 0x4D) { [Desk]::keybd_event($k, 0, $f, [IntPtr]::Zero) } }
+Check "the settings open while it is hidden" (Wait-For 6 { Settings }); Start-Sleep 2; Shoot "11-settings-hidden"
+Check "and close" (Close-Settings); Start-Sleep 1; Shoot "12-closed"
 [Desk]::PostMessage((Cell).H, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 Check "it quits" ($app.WaitForExit(6000))
 
@@ -145,7 +150,7 @@ $shot2 = Join-Path $shots "Screenshot 2026-12-30 202122.png"; Picture $shot2
 Check "the original goes to the Recycle Bin" (Wait-For 15 { -not (Test-Path $shot2) })
 $bin = (New-Object -ComObject Shell.Application).Namespace(10)
 Check "and is really in there" (@($bin.Items() | ForEach-Object Name) -like "*202122*")  (@($bin.Items() | ForEach-Object Name) -join ", ")
-Start-Sleep 5; Shoot "10-top-right"; "      $(Cell)"
+Start-Sleep 5; Shoot "13-top-right"; "      $(Cell)"
 $r = (Cell).At
 Check "it is in the top right corner" ($r.X -ge [Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Right -and $r.T -le 0)
 Stop-Process $app -ErrorAction SilentlyContinue

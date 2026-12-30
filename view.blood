@@ -100,7 +100,7 @@ pub fn cell_view(a: App, mut v: ui.View<Msg>) {
     }
 }
 
-/// The finished picture's card. The picture itself is drawn on top by the Mac part, which also
+/// The finished picture's card. The picture itself is drawn on top by the part for each system, which also
 /// knows which button the pointer is on and passes on the clicks.
 priv fn result_card(a: App, mut v: ui.View<Msg>) {
     if a.hang <= 0.0 { return }
@@ -183,7 +183,7 @@ pub fn options_view(a: App, mut v: ui.View<Msg>) {
                 stamp(mut v, "b", "screenshots", 14.0)
             }
             v.rect("push", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill })
-            small(mut v, "key", "control + option + m")
+            small(mut v, "key", if on_mac() { "control + option + m" } else { "ctrl + alt + m" })
         }
         v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(RULE)) }) })
         let main = v.style(ui.Style { pad: ui.Insets { top: 44.0, left: 36.0, right: 36.0, bottom: 0.0 } })

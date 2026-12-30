@@ -1,0 +1,29 @@
+#!/bin/sh
+# Builds build/macrophage_<version>_amd64.deb for Ubuntu 24.04 and later.
+# Needs Blood 0.0.28 on the path and the packages that .github/workflows/build.yml installs.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd -P)
+version=$(sed -n 's/^ *version: "\(.*\)".*/\1/p' "$here/package.blood" | head -1)
+version=${version:-0.1.0}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Blood refuses a cache inside the package folder; ~/.cache is outside it.
+export BLOOD_CACHE_DIR="${BLOOD_CACHE_DIR:-$HOME/.cache/macrophage-build}" BLOOD_CC="${BLOOD_CC:-clang-19}"
+cd "$here"
+blood test .
+root="$work/root"
+app="$root/usr/lib/macrophage"
+mkdir -p "$app/lib" "$root/usr/bin" "$root/usr/share/applications" \
+    "$root/usr/share/icons/hicolor/512x512/apps" "$root/usr/share/doc/macrophage" "$root/DEBIAN"
+blood build . --release -o "$app/macrophage"
+cp -L "${WGPU_LIB:-/usr/local/lib/libwgpu_native.so}" "$app/lib/libwgpu_native.so"
+patchelf --set-rpath '$ORIGIN/lib' "$app/macrophage"
+cp -R fonts "$app/"
+ln -s ../lib/macrophage/macrophage "$root/usr/bin/macrophage"
+cp linux/macrophage.desktop "$root/usr/share/applications/"
+cp fonts/cell.png "$root/usr/share/icons/hicolor/512x512/apps/macrophage.png"
+cp THIRD_PARTY.txt "$root/usr/share/doc/macrophage/copyright"
+sed "s/@VERSION@/$version/" linux/control > "$root/DEBIAN/control"
+chmod -R u=rwX,go=rX "$root"
+mkdir -p build
+dpkg-deb --root-owner-group --build "$root" "build/macrophage_${version}_amd64.deb"

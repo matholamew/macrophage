@@ -5,9 +5,10 @@
 ///   macrophage --watch DIR ... look for screenshots in DIR, for tests
 namespace macrophage
 
-/// The part that talks to the Mac itself (`cell_mac.m`). Linux has a stand-in, for tests.
+/// The part that talks to the computer itself: `cell_mac.m`, `cell_linux.c` or `cell_win.c`.
 extern service Cell {
-    fn attach(host: u64, msl: [u8]) -> i32 = "mg_attach";
+    /// 0 when all is well, 1 when another Macrophage runs already. `code` is the shader.
+    fn attach(host: u64, code: [u8]) -> i32 = "mg_attach";
     /// Shows one frame. Bit 0 of the answer: the pointer is on the cell. Bit 1: a button is down.
     /// The rest: which button beside the picture the pointer is on, counting from 1.
     fn pose(frame: [u8], params: [u8], food: [f32]) -> i32 = "mg_pose";
@@ -16,11 +17,11 @@ extern service Cell {
     fn poll(mut out: [u8]) -> i64 = "mg_poll";
     fn error(mut out: [u8]) -> i64 = "mg_error";
     fn frames() -> u64 = "mg_frames";
-    /// The folder where the Mac puts screenshots.
+    /// The folder where the computer puts screenshots.
     fn folder(mut out: [u8]) -> i64 = "mg_folder";
     /// Sends "stir" whenever something changes in the folder. An empty path stops that.
     fn watch(path: [u8]) -> i32 = "mg_watch";
-    /// Whether the Mac marked this file as a screenshot, and made it just now.
+    /// Whether this file is a screenshot, and made just now.
     fn shot(path: [u8]) -> i32 = "mg_shot";
     fn trash(path: [u8]) -> i32 = "mg_trash";
     fn menu(lines: [u8]) = "mg_menu";
@@ -39,12 +40,26 @@ extern service Cell {
     fn untrash(path: [u8]) -> i32 = "mg_untrash";
     /// Asks for a folder. The answer comes as "into PATH".
     fn choose() = "mg_choose";
+    /// The picture for a slot, small, as RGBA. The Mac reads the file itself in `picture`.
+    fn pixels(slot: i32, w: u32, h: u32, rgba: [u8]) = "mg_pixels";
+    /// The whole result, for the clipboard: as RGBA for Windows, as a PNG for Linux.
+    fn stock(w: u32, h: u32, rgba: [u8], png: [u8]) = "mg_stock";
+    /// Blood has hidden its window: the cell's own window goes too, where it has one.
+    fn hide() = "mg_hide";
 }
 
 @derive(Copy, Eq)
 pub enum Win { Cell, Options }
 
 pub enum Msg { Tick, Look, Close, Use(u64), Shape(Form), Shrink(u64), Size(u64), Quality(u64), Fit(u64), Add, Remove, Choose(Prefs), Tab(u64), Login, Results, Beside(bool), Elsewhere, Name(str) }
+
+/// Which system this was built for.
+pub fn on_linux() -> bool { std.os.target_os() == 0u8 }
+pub fn on_mac() -> bool { std.os.target_os() == 1u8 }
+pub fn on_windows() -> bool { std.os.target_os() == 2u8 }
+
+/// A picture on its way to the part that draws it: slot 1 or 2, or 3 for the whole result.
+struct Print { slot: i32, img: image.Image, png: Vec<u8> }
 
 struct Job { path: str, into: str, name: str, recipe: Recipe, spot: At, shot: bool }
 /// The buttons beside a finished picture. They show while the pointer is on it.
@@ -78,7 +93,7 @@ struct App {
     taken: bool = false
     hunt: Hunt = Hunt {}
     folder: str = ""
-    /// The folder named on the command line, or nothing for the Mac's own.
+    /// The folder named on the command line, or nothing for the computer's own.
     given: str = ""
     /// Why screenshots cannot be caught, or nothing.
     blind: str = ""
@@ -111,9 +126,9 @@ struct App {
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, Cell } {
         let args = std.os.args()
-        let home = try { std.os.env("HOME")? } catch { _ => return say("macrophage: no home folder", 2) }
-        let dir = "$home/Library/Application Support/Macrophage"
-        let results = "$home/Pictures/Macrophage"
+        let home = try { std.os.env(if on_windows() { "USERPROFILE" } else { "HOME" })? } catch { _ => return say("macrophage: no home folder", 2) }
+        let dir = settings_in(home)
+        let results = results_in(home)
         let file = ""
         let given = ""
         let i: u64 = 0
@@ -138,6 +153,21 @@ pub fn main() -> u8 {
         }
         run(move a)
     }
+}
+
+/// Beside the folder for screenshots, because Pictures has another name in other languages.
+fn results_in(home: str) -> str needs { Cell } {
+    if on_mac() { return "$home/Pictures/Macrophage" }
+    let shots = text_from { mut o => Cell.folder(mut o) }
+    let pictures = try { std.path.parent(shots)?.clone() } catch { _ => "$home/Pictures" }
+    "$pictures/Macrophage"
+}
+
+fn settings_in(home: str) -> str needs { std.sys.Env } {
+    if on_mac() { return "$home/Library/Application Support/Macrophage" }
+    let given = std.os.env(if on_windows() { "APPDATA" } else { "XDG_CONFIG_HOME" }) ?? ""
+    if on_windows() { return if given == "" { "$home/AppData/Roaming/Macrophage" } else { "$given/Macrophage" } }
+    if given == "" { "$home/.config/macrophage" } else { "$given/macrophage" }
 }
 
 fn say(text: str, code: u8) -> u8 needs { std.sys.Stdio } {
@@ -166,28 +196,54 @@ fn convert(j: Job) -> Done needs { std.sys.Fs } {
 fn run(move a: App) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, Cell } {
     let jobs = std.sync.Channel.new<Job>(4)
     let done = std.sync.Channel.new<Done>(4)
+    let prints = std.sync.Channel.new<Print>(8)
     let code: u8 = 0
     scope {
         // Converting happens beside the drawing, so the cell never freezes on a big picture.
-        let worker = fork { work(jobs, done) }
-        code = window(mut a, jobs, done)
+        let worker = fork { work(jobs, done, prints) }
+        code = window(mut a, jobs, done, prints)
         jobs.close()
         worker.join_ok()
     }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move done)
+    std.sync.Channel.release(move prints)
     code
 }
 
 /// Sleeps until there is a picture to convert. Ends when the window goes.
-fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { std.sys.Fs } {
+fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, prints: std.sync.Channel<Print>) needs { std.sys.Fs } {
     loop {
         let j = try { jobs.recv()? } catch { _ => return }
-        let _ = done.try_send(convert(j))
+        if !on_mac() { if thumb(j.path, 256) is .Some(p) { let _ = prints.try_send(Print { slot: 1, img: move p, png: [] }) } }
+        let d = convert(j)
+        if !on_mac() && d.why == "" { print_result(d.path, prints) }
+        let _ = done.try_send(move d)
     }
 }
 
-fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, ui.WindowHost, Cell } {
+/// The picture in a file, made smaller when it is larger than `most` either way.
+fn thumb(path: str, most: u32) -> Option<image.Image> needs { std.sys.Fs } {
+    try { .Some(within(image.decode(std.sys.Fs.read(path)?.view_of(), image.Caps.default())?, most)?) } catch { _ => .None }
+}
+
+fn within(move p: image.Image, most: u32) -> image.Image fails { image.Error } {
+    let big = std.num.max<u32>(p.w, p.h)
+    if big <= most { return p }
+    image.resize(p, std.num.max<u32>(1, p.w * most / big), std.num.max<u32>(1, p.h * most / big))?
+}
+
+fn print_result(path: str, prints: std.sync.Channel<Print>) needs { std.sys.Fs } {
+    try {
+        let raw = std.sys.Fs.read(path)?
+        let whole = image.decode(raw.view_of(), image.Caps.default())?
+        let _ = prints.try_send(Print { slot: 2, img: within(whole.clone(), 1024)?, png: [] })
+        let png: Vec<u8> = if on_windows() { [] } else if path.ends_with(".png") { move raw } else { image.png_encode(whole)? }
+        let _ = prints.try_send(Print { slot: 3, img: move whole, png: move png })
+    } catch { _ => () }
+}
+
+fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, prints: std.sync.Channel<Print>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, ui.WindowHost, Cell } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     r.set_quit_policy(.Explicit)
@@ -198,18 +254,17 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>)
     let ready = false
     let shown = false
     let last = std.sys.Clock.now()
-    // With nothing to do this waits inside `next` for the Mac to say something. There is no clock
+    // With nothing to do this waits inside `next` for the system to say something. There is no clock
     // then, except a look at the folder once a minute in case a message was missed.
     while r.next(
         mut a,
         { a, mut sh =>
-            sh.window_with(.Cell, "Macrophage", ui.app.WindowSpec { kind: .OverlayHud { size: ui.Size { w: W, h: H }, level: .Floating, visible: a.stay.out } })
+            sh.window_with(.Cell, "Macrophage", ui.app.WindowSpec { kind: .OverlayHud { size: ui.Size { w: W, h: H }, level: .Floating, ignores_mouse: !on_mac(), visible: a.stay.out } })
             // Two open windows make Blood look around 60 times a second, so this one exists only while it is used.
             if a.options { sh.window_with(.Options, "Macrophage settings", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: OPTIONS_W, h: OPTIONS_H }, close: .Hide } }) }
             sh.on_close(.Close)
             if a.stay.out { sh.every("tick", std.time.millis(if a.eating is .Some(_) || a.dragging || a.moving() { 16 } else { 33 }), Msg.Tick) }
-            let stand_in = std.os.target_os() == 0u8
-            sh.every("look", std.time.millis(if a.hunt.trail.len() > 0 { 400 } else if stand_in { 250 } else { 60_000 }), Msg.Look)
+            sh.every("look", std.time.millis(if a.hunt.trail.len() > 0 { 400 } else { 60_000 }), Msg.Look)
         },
         { id, a, mut v => if id == .Cell { cell_view(a, mut v) } else { options_view(a, mut v) } },
         { mut a, move msg, mut _cmds => a.on(msg) },
@@ -217,8 +272,10 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>)
         if !ready {
             if r.has_open_error(.Cell) { return say("macrophage: could not open the window", 2) }
             if !r.is_open(.Cell) { continue }
-            let msl = try { a.look.msl()? } catch { e => return say("shader: $e", 1) }
-            if Cell.attach(r.window_handle(.Cell), std.bytes.of_str(msl).view_of()) != 0 { return say("cell: ${trouble()}", 1) }
+            let code = if on_linux() { "${a.look.wgsl()}" } else { try { a.look.msl()? } catch { e => return say("shader: $e", 1) } }
+            let up = Cell.attach(r.window_handle(.Cell), std.bytes.of_str(code).view_of())
+            if up == 1 { return say("macrophage: already running", 0) }
+            if up != 0 { return say("cell: ${trouble()}", 1) }
             a.login = Cell.login(-1) == 1
             Cell.drags(if a.prefs.drag { 1 } else { 0 })
             a.refold()
@@ -238,6 +295,9 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>)
         }
         if a.quit { r.request_quit() }
         a.hunting()
+        while prints.try_recv() is .Ok(p) {
+            if p.slot == 3 { Cell.stock(p.img.w, p.img.h, p.img.pixels.view_of(), p.png.view_of()) } else { Cell.pixels(p.slot, p.img.w, p.img.h, p.img.pixels.view_of()) }
+        }
         if done.try_recv() is .Ok(d) { a.finish(move d) }
         a.next_meal()
         if a.eating is .Some(j) {
@@ -256,6 +316,7 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>)
             a.forget()
             a.note = ""
             Cell.result(std.bytes.of_str("").view_of())
+            Cell.hide()
             say("hidden after ${Cell.frames()} frames", 0) }
         shown = a.stay.out
         let menu = a.menu_text()
@@ -375,12 +436,14 @@ fn App.pause(mut a: App) needs { std.sys.Clock, Cell } {
     if a.paused is .Some(_) { a.paused = .None; a.hunt.ready = false; a.look_now = true } else { a.paused = .Some(std.sys.Clock.now() + 3_600_000_000_000) }
 }
 
+fn show_word() -> str { if on_mac() { "show in finder" } else if on_windows() { "show in explorer" } else { "show in files" } }
+
 /// What the buttons beside a finished picture say.
 pub fn App.button_words(a: App) -> Vec<str> {
     match a.buttons {
         .Away => []
-        .First => ["copy", "show in finder", "redo as...", "undo"]
-        .Copied => ["copied", "show in finder", "redo as...", "undo"]
+        .First => ["copy", show_word(), "redo as...", "undo"]
+        .Copied => ["copied", show_word(), "redo as...", "undo"]
         .Recipes => { let out: Vec<str> = []; for r in a.book.list { out.push(r.label().lower()) }; out }
     }
 }
@@ -486,7 +549,7 @@ fn App.refold(mut a: App) needs { std.sys.Fs, Cell } {
     a.hunt.trail = []
     if !a.prefs.auto { let _ = Cell.watch(std.bytes.of_str("").view_of()); return }
     a.folder = a.where_to_look()
-    let names = try { names_in(a.folder)? } catch { _ => { a.blind = "can't look in ${base(a.folder)}: allow it in System Settings, Privacy"; return } }
+    let names = try { names_in(a.folder)? } catch { _ => { a.blind = "can't look in ${base(a.folder)}${if on_mac() { ": allow it in System Settings, Privacy" } else { "" }}"; return } }
     if Cell.watch(std.bytes.of_str(a.folder).view_of()) != 0 { a.blind = "can't watch ${base(a.folder)}"; return }
     a.blind = ""
     a.hunt.settle(names)

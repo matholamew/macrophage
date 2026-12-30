@@ -1,27 +1,24 @@
 # Macrophage
 
-A white blood cell that lives in your Mac's menu bar and eats pictures. Take a screenshot, or drag a
+A white blood cell that lives in the menu bar or tray of your Mac, Windows or Ubuntu computer and eats pictures. Take a screenshot, or drag a
 picture onto the cell, and it gives back a smaller one in the format you chose.
 
 **Written in [Blood](https://github.com/anomalyco/blood)** ([blood-lang.org](https://blood-lang.org)), version 0.0.28, with one
-Objective-C file for the parts Blood does not cover.
-
-**Today it only works on a Mac.** Windows and Linux are planned. On Linux it builds and its tests run, but with a
-stand-in (`cell_stub.c`) that draws no cell and catches no drags.
+file per system, in Objective-C or C, for the parts Blood does not cover.
 
 **It stays out of the way.** With nothing to do it is hidden, runs no clock and draws nothing. It comes out when:
 
-- a new screenshot lands in the folder where your Mac saves them (it finds that folder itself)
+- a new screenshot lands in the folder where your computer saves them (it finds that folder itself)
 - you start dragging a picture in another app
 - you pick "show the cell" in its menu
 
 The finished picture hangs beside the cell for 30 seconds, ready to be dragged somewhere, and then both leave.
-Point at it and it grows, with its size before and after and four buttons: copy, show in Finder, redo with
+Point at it and it grows, with its size before and after and four buttons: copy, show in the file manager, redo with
 another blood type, undo. A click on it puts it away. The file stays in `~/Pictures/Macrophage`.
 
 ## Settings
 
-In the menu bar icon, with Control+Option+M, or by right-clicking the cell. They stay as you set them.
+In the menu bar or tray icon, with Control+Option+M (Ctrl+Alt+M on Windows and Linux), or by right-clicking the cell. They stay as you set them.
 
 - Up to four blood types, each a saved set of choices: format (same, WebP, JPG, PNG), colors, JPG quality, width (a percentage, a number of
   pixels, or Retina to normal size) and a limit for the size of the file
@@ -34,6 +31,8 @@ In the menu bar icon, with Control+Option+M, or by right-clicking the cell. They
 
 ## Build
 
+### Mac
+
 Needs macOS 14 or later and Apple's command line tools. The first run downloads the Blood compiler
 into `.tools/`; nothing else on the Mac changes.
 
@@ -43,6 +42,32 @@ into `.tools/`; nothing else on the Mac changes.
 The app is not signed with an Apple developer account, so macOS asks again for access to the Desktop
 folder after each new build. To remove it: quit it, delete the app, `~/Library/Application Support/Macrophage`
 and, if you do not want the results, `~/Pictures/Macrophage`.
+
+### Windows
+
+    .\build-windows.ps1   # build\Macrophage\, after running the tests
+
+Needs Windows 10 or 11 and Blood 0.0.28. Keep `Macrophage.exe` and its `fonts` folder together. The program is not
+signed, so Windows warns the first time: "More info", then "Run anyway". Settings are in `%APPDATA%\Macrophage`.
+
+### Ubuntu
+
+    ./build-linux.sh      # build/macrophage_<version>_amd64.deb, after running the tests
+    sudo apt install ./build/macrophage_*_amd64.deb
+
+Needs Ubuntu 24.04 or later on an Intel or AMD computer. `.github/workflows/build.yml` lists what the build needs.
+Settings are in `~/.config/macrophage`.
+
+GitHub builds the Windows and Ubuntu versions on every push, and uses the Windows one on a real desktop
+(`tests/windows.ps1`). They are under "Artifacts" on each run's page.
+
+## What differs between systems
+
+- **Windows:** a program cannot see what another one is dragging until it arrives, so the cell comes out for every
+  dragged file, not only for pictures.
+- **Ubuntu:** Wayland does not let a program stay on top or listen for a shortcut, so Macrophage runs through XWayland.
+  The shortcut then only works while another XWayland program is in front. For one that always works, add a custom
+  shortcut in Ubuntu's keyboard settings that runs `macrophage`: starting it a second time opens the settings.
 
 ## Files
 
@@ -54,8 +79,7 @@ and, if you do not want the results, `~/Pictures/Macrophage`.
 | `cell.blood` | the cell itself, a shader |
 | `recipe.blood`, `quantize.blood`, `png.blood` | turning pictures into other pictures |
 | `view.blood` | labels and the options window |
-| `cell_mac.m` | menu bar, dragging, shortcut, folder watching, drawing into Blood's window |
-| `cell_stub.c` | stands in for that on Linux, for tests |
+| `cell_mac.m`, `cell_win.c`, `cell_linux.c` | menu bar or tray, dragging, shortcut, folder watching, drawing the cell, for each system |
 
 ## Limits
 

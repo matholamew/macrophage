@@ -1,0 +1,74 @@
+name: Build
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+env:
+  BLOOD_VERSION: 0.0.28
+  BLOOD_CPU: generic # so the programs run on older processors too
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BLOOD_CC: clang-19
+      WGPU_SHA256: cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19 pkg-config patchelf libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libsystemd-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev
+          curl -fsSL -o "$RUNNER_TEMP/wgpu.zip" https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip
+          echo "$WGPU_SHA256  $RUNNER_TEMP/wgpu.zip" | sha256sum -c
+          sudo unzip -q "$RUNNER_TEMP/wgpu.zip" 'include/*' 'lib/*.so' -d /usr/local
+          sudo ldconfig
+      - name: Install Blood
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: ./build-linux.sh
+      - name: Does it install, with everything it links to?
+        run: |
+          sudo apt-get install -y ./build/*.deb
+          ldd /usr/bin/macrophage
+          ! ldd /usr/bin/macrophage | grep -q 'not found'
+      - uses: actions/upload-artifact@v4
+        with: { name: macrophage-ubuntu, path: build/*.deb }
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          $script = Join-Path $env:RUNNER_TEMP "install.ps1"
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile $script
+          pwsh -File $script -Version $env:BLOOD_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File $env:GITHUB_PATH -Append
+      - run: .\build-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with: { name: macrophage-windows, path: build/Macrophage }
+      - name: Use it on the desktop
+        run: powershell -STA -ExecutionPolicy Bypass -File tests\windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-desktop-test, path: build/test }
+
+  # Minutes on a Mac cost ten times as much, so this one runs only for main, or by hand.
+  mac:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh
+      - run: ditto -c -k --keepParent build/Macrophage.app build/Macrophage.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: macrophage-mac, path: build/Macrophage.zip }

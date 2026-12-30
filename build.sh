@@ -15,7 +15,7 @@ fi
 export PATH="$tools/.blood/bin:$PATH"
 # Blood refuses a cache inside the package folder, so build from a copy that sits beside the cache.
 rm -rf "$tools/src" && mkdir -p "$tools/src"
-cp "$here"/*.blood "$here/package.lock" "$here"/cell_mac.m "$here"/cell_stub.c "$tools/src/"
+cp "$here"/*.blood "$here/package.lock" "$here"/cell_*.m "$here"/cell_*.c "$tools/src/"
 cd "$tools/src"
 blood test .
 app="$here/build/Macrophage.app"

@@ -1,0 +1,151 @@
+# Uses the built program the way a person would, on a real desktop, and checks what comes of it.
+# It moves the mouse and empties the clipboard, so it is meant for a build machine.
+$ErrorActionPreference = "Stop"
+Set-Location (Split-Path $PSScriptRoot)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing @"
+using System; using System.Text; using System.Drawing; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Threading; using System.Windows.Forms;
+public static class Desk {
+  public struct R { public int L, T, X, B; }
+  delegate bool Each(IntPtr w, IntPtr a);
+  [DllImport("user32")] static extern bool EnumWindows(Each f, IntPtr a);
+  [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint p);
+  [DllImport("user32")] static extern bool GetWindowRect(IntPtr w, out R r);
+  [DllImport("user32")] static extern bool IsWindowVisible(IntPtr w);
+  [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder s, int n);
+  [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder s, int n);
+  [DllImport("user32")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+  [DllImport("user32")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+  [DllImport("user32")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  [DllImport("user32")] public static extern bool SetProcessDPIAware();
+  public class W { public IntPtr H; public string Class, Title; public R At; public bool Shown;
+    public override string ToString() { return Class + " '" + Title + "' " + At.L + "," + At.T + " " + (At.X - At.L) + "x" + (At.B - At.T) + (Shown ? " shown" : " hidden"); } }
+  public static W[] Windows(int pid) {
+    var all = new List<W>();
+    EnumWindows((h, a) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid) {
+      var c = new StringBuilder(200); var t = new StringBuilder(200); GetClassName(h, c, 200); GetWindowText(h, t, 200);
+      var w = new W { H = h, Class = c.ToString(), Title = t.ToString(), Shown = IsWindowVisible(h) }; GetWindowRect(h, out w.At); all.Add(w); } return true; }, IntPtr.Zero);
+    return all.ToArray(); }
+  public static void Shoot(string to) { var s = Screen.PrimaryScreen.Bounds; using (var b = new Bitmap(s.Width, s.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, s.Size); b.Save(to); } }
+  // Real input: injected moves, so that windows get their messages.
+  public static void Move(int x, int y) { var s = Screen.PrimaryScreen.Bounds; mouse_event(0x8001, (int)(((long)x * 65536 + s.Width / 2) / s.Width) + 1, (int)(((long)y * 65536 + s.Height / 2) / s.Height) + 1, 0, IntPtr.Zero); }
+  public static void Down() { mouse_event(2, 0, 0, 0, IntPtr.Zero); }
+  public static void Up() { mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+  public static void Glide(int x, int y, int x2, int y2) { for (int i = 1; i <= 20; i++) { Move(x + (x2 - x) * i / 20, y + (y2 - y) * i / 20); Thread.Sleep(30); } }
+}
+// Another program's window: a file to drag out of, and a place to drop one.
+public static class Peer {
+  public static volatile string Got = ""; public static volatile string Ended = "";
+  public static void Start(string file) {
+    var t = new Thread(() => {
+      var f = new Form { Text = "Peer", FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Location = new Point(480, 0), Size = new Size(540, 420), BackColor = Color.SteelBlue };
+      var a = new Label { Text = "SOURCE", BackColor = Color.White, Bounds = new Rectangle(40, 40, 160, 90) };
+      var b = new Label { Text = "TARGET", BackColor = Color.White, Bounds = new Rectangle(40, 200, 260, 160), AllowDrop = true };
+      a.MouseDown += (s, e) => { Ended = a.DoDragDrop(new DataObject(DataFormats.FileDrop, new[] { file }), DragDropEffects.Copy).ToString(); };
+      b.DragEnter += (s, e) => { e.Effect = DragDropEffects.Copy; };
+      b.DragDrop += (s, e) => { var x = e.Data.GetData(DataFormats.FileDrop) as string[]; Got = x == null ? "nothing" : string.Join("|", x); };
+      f.Controls.Add(a); f.Controls.Add(b); Application.Run(f); });
+    t.SetApartmentState(ApartmentState.STA); t.IsBackground = true; t.Start(); }
+}
+"@
+[Desk]::SetProcessDPIAware() | Out-Null
+$out = Join-Path (Get-Location) "build\test"
+New-Item -ItemType Directory -Force $out | Out-Null
+$script:bad = 0
+function Check($what, $ok, $more = "") { if ($ok) { "ok    $what  $more" } else { "FAIL  $what  $more"; $script:bad++ } }
+function Shoot($name) { [Desk]::Shoot((Join-Path $out "$name.png")) }
+function Wait-For($seconds, $that) { $until = (Get-Date).AddSeconds($seconds); while ((Get-Date) -lt $until) { if (& $that) { return $true }; Start-Sleep -Milliseconds 200 }; return $false }
+function Cell { [Desk]::Windows($app.Id) | Where-Object { $_.Class -eq "MacrophageCell" } | Select-Object -First 1 }
+function Picture($to) {
+    $b = New-Object Drawing.Bitmap 1200, 800; $g = [Drawing.Graphics]::FromImage($b)
+    $r = New-Object Drawing.Rectangle 0, 0, 1200, 800
+    $g.FillRectangle((New-Object Drawing.Drawing2D.LinearGradientBrush $r, ([Drawing.Color]::Navy), ([Drawing.Color]::Orange), 30), $r)
+    $f = New-Object Drawing.Font "Segoe UI", 30
+    0..14 | ForEach-Object { $g.DrawString("A line of text in a screenshot, number $_", $f, [Drawing.Brushes]::White, 40, 50 * $_) }
+    $g.Dispose(); $b.Save($to); $b.Dispose()
+}
+$pictures = [Environment]::GetFolderPath("MyPictures")
+$shots = Join-Path $pictures "Screenshots"; $results = Join-Path $pictures "Macrophage"
+New-Item -ItemType Directory -Force $shots | Out-Null
+$photo = Join-Path $env:TEMP ("a photo " + [char]0xE9 + ".png"); Picture $photo
+[Windows.Forms.Clipboard]::Clear()
+"screen " + [Windows.Forms.Screen]::PrimaryScreen.Bounds + ", explorer " + [bool](Get-Process explorer -ErrorAction SilentlyContinue)
+[Peer]::Start($photo); [Desk]::Move(900, 300)
+
+$exe = Join-Path (Get-Location) "build\Macrophage\Macrophage.exe"
+$app = Start-Process $exe -PassThru -RedirectStandardError "$out\err.txt" -RedirectStandardOutput "$out\out.txt"
+$null = $app.Handle
+Check "it starts" ((Wait-For 20 { Cell }) -and -not $app.HasExited)
+Start-Sleep 3
+[Desk]::Windows($app.Id) | ForEach-Object { "      $_" }
+Check "it is hidden at first" (-not (Cell).Shown); Shoot "1-start"
+
+$c0 = $app.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $app.Refresh()
+$c1 = $app.TotalProcessorTime.TotalMilliseconds; Check "it is idle while hidden" (($c1 - $c0) -lt 100) "$($c1 - $c0) ms of work in 10 s"
+
+# A screenshot
+$shot = Join-Path $shots "Screenshot 2026-12-30 101112.png"; Picture $shot
+Start-Sleep -Milliseconds 1800; Shoot "2-eating"
+Check "it comes out for a screenshot" (Cell).Shown "$(Cell)"
+Check "the result is saved" (Wait-For 15 { Get-ChildItem $results -ErrorAction SilentlyContinue })
+$one = Get-ChildItem $results | Select-Object -First 1
+Check "the result is smaller" ($one.Length -lt (Get-Item $shot).Length) "$((Get-Item $shot).Length) -> $($one.Length) $($one.Name)"
+Start-Sleep 5; Shoot "3-done"
+$data = [Windows.Forms.Clipboard]::GetDataObject()
+Check "it is on the clipboard" ($data.GetDataPresent("FileDrop")) ($data.GetFormats($false) -join ", ")
+$image = [Windows.Forms.Clipboard]::GetImage(); Check "as a picture too" ($image -and $image.Width -eq 1200) "$($image.Size)"
+Check "the original is kept" (Test-Path $shot)
+
+
+# Point at it, then drag it out. Places are counted from the bottom left of the cell's window.
+function At($x, $up) { $r = (Cell).At; return @(($r.L + $x), ($r.B - $up)) }
+$small = At 118 250; $undo = At 390 247
+[Desk]::Move($small[0], $small[1]); Start-Sleep 1; Shoot "4-pointed-at"
+[Desk]::Move(900, 390); Start-Sleep 1
+[Desk]::Move($small[0], $small[1]); Start-Sleep -Milliseconds 150; [Desk]::Down(); Start-Sleep -Milliseconds 80
+[Desk]::Glide($small[0], $small[1], 650, 290); Start-Sleep -Milliseconds 300; Shoot "5-dragging-out"; [Desk]::Up()
+Check "it can be dragged into another program" (Wait-For 4 { [Peer]::Got -like "*$($one.Name)" }) ([Peer]::Got)
+
+# Drag a picture in: down on the source, through a few moves, on to the cell
+$before = @(Get-ChildItem $results).Count
+$belly = At 120 120
+[Desk]::Move(600, 80); Start-Sleep -Milliseconds 200; [Desk]::Down(); [Desk]::Glide(600, 80, 500, 300); Start-Sleep 1; Shoot "6-dragging-in"
+[Desk]::Glide(500, 300, $belly[0], $belly[1]); Start-Sleep -Milliseconds 500; [Desk]::Up()
+Check "it eats a dragged picture" (Wait-For 12 { @(Get-ChildItem $results).Count -gt $before }) (@(Get-ChildItem $results | ForEach-Object Name) -join ", ")
+Check "the drag ended as a copy" ([Peer]::Ended -eq "Copy") ([Peer]::Ended)
+[Desk]::Move(900, 390); Start-Sleep 5; Shoot "7-eaten"
+$many = @(Get-ChildItem $results).Count
+[Desk]::Move($small[0], $small[1]); Start-Sleep 1; [Desk]::Glide($small[0], $small[1], $undo[0], $undo[1]); Start-Sleep -Milliseconds 300; Shoot "7b-undo"
+[Desk]::Down(); Start-Sleep -Milliseconds 60; [Desk]::Up()
+Check "undo takes the result away" (Wait-For 5 { @(Get-ChildItem $results).Count -eq $many - 1 }) "$many before"
+[Desk]::Move(900, 390)
+
+# The settings, with the shortcut
+foreach ($f in 0, 2) { foreach ($k in 0x11, 0x12, 0x4D) { [Desk]::keybd_event($k, 0, $f, [IntPtr]::Zero) } }
+Check "the shortcut opens the settings" (Wait-For 6 { [Desk]::Windows($app.Id) | Where-Object { $_.Title -like "*settings*" -and $_.Shown } })
+Start-Sleep 2; Shoot "8-settings"
+[Desk]::Windows($app.Id) | Where-Object { $_.Title -like "*settings*" } | ForEach-Object { "      $_"; [Desk]::PostMessage($_.H, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
+$second = Start-Process $exe -PassThru; $null = $second.Handle
+Check "a second start leaves the first one alone" ($second.WaitForExit(8000) -and -not $app.HasExited) "exit code $($second.ExitCode)"
+Start-Sleep 1
+[Desk]::Windows($app.Id) | Where-Object { $_.Title -like "*settings*" } | ForEach-Object { [Desk]::PostMessage($_.H, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
+Check "it leaves after a while" (Wait-For 45 { -not (Cell).Shown }); Shoot "9-gone"
+[Desk]::PostMessage((Cell).H, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+Check "it quits" ($app.WaitForExit(6000))
+
+# Again, with the original going to the Recycle Bin and the cell in the top right corner
+$prefs = Join-Path $env:APPDATA "Macrophage"
+New-Item -ItemType Directory -Force $prefs | Out-Null
+[IO.File]::WriteAllText((Join-Path $prefs "choices.txt"), "auto 1`ndrag 1`ntrash 1`nbeside 0`ncorner 3`nlinger 30`ncopy 0`nskip 0`n")
+$app = Start-Process $exe -PassThru -RedirectStandardError "$out\err2.txt"; $null = $app.Handle
+Check "it starts again" (Wait-For 20 { Cell }); Start-Sleep 3
+$shot2 = Join-Path $shots "Screenshot 2026-12-30 202122.png"; Picture $shot2
+Check "the original goes to the Recycle Bin" (Wait-For 15 { -not (Test-Path $shot2) })
+$bin = (New-Object -ComObject Shell.Application).Namespace(10)
+Check "and is really in there" (@($bin.Items() | ForEach-Object Name) -like "*202122*")  (@($bin.Items() | ForEach-Object Name) -join ", ")
+Start-Sleep 5; Shoot "10-top-right"; "      $(Cell)"
+$r = (Cell).At
+Check "it is in the top right corner" ($r.X -ge [Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Right -and $r.T -le 0)
+Stop-Process $app -ErrorAction SilentlyContinue
+"--- what it wrote"; Get-Content "$out\err.txt", "$out\err2.txt"
+if ($bad) { "$bad failed"; exit 1 }

@@ -25,3 +25,6 @@ SOFTWARE.
 Typefaces (in fonts/), each under the SIL Open Font License 1.1, whose text is beside the files:
 - Open Mono, from the Blood project's website (fonts/OpenMono-OFL.txt)
 - Anton, by The Anton Project Authors (fonts/Anton-OFL.txt)
+
+The Ubuntu package also contains libwgpu_native.so from wgpu-native (https://github.com/gfx-rs/wgpu-native),
+Copyright (c) 2021 The gfx-rs developers, under the same MIT License.

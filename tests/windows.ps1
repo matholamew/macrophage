@@ -129,6 +129,23 @@ Check "it can be dragged into another program" (Wait-For 4 { [Peer]::Got -like "
 
 Check "it leaves once that is done" (Wait-For 6 { -not (Cell).Shown })
 
+# Grab the picture while it is still coming out, about five seconds into the meal. The place is above
+# where it hangs later, so this only works early; a try at the wrong moment touches nothing.
+$early = At 118 290; $caught = $false; $n = 0
+foreach ($after in 5250, 5000, 5500, 5250) {
+    $n++; [Peer]::Got = ""; [Desk]::Move(900, 390)
+    Picture (Join-Path $shots "Screenshot 2026-12-30 12130$n.png")
+    $null = Wait-For 10 { (Cell).Shown }; Start-Sleep -Milliseconds $after
+    [Desk]::Move($early[0], $early[1]); Start-Sleep -Milliseconds 40; [Desk]::Down(); Start-Sleep -Milliseconds 40
+    [Desk]::Glide($early[0], $early[1], 650, 290); Start-Sleep -Milliseconds 300; [Desk]::Up()
+    $caught = Wait-For 3 { [Peer]::Got -like "*12130$n.webp" }
+    if ($caught) { break }
+    $null = Wait-For 45 { -not (Cell).Shown }
+}
+Check "a picture still coming out can be dragged out" $caught "try $n, $([Peer]::Got)"
+Check "and the cell leaves soon after" (Wait-For 5 { -not (Cell).Shown })
+Check "from the corner it was in" ("$(At 118 290)" -eq "$early")
+
 # Drag a picture in from a real Explorer window. The cell has to come out by itself.
 $before = @(Get-ChildItem $results -Filter "*.webp").Count
 $belly = At 120 120

@@ -93,6 +93,8 @@ static Box g_cell_box, g_result_box, g_button_box, g_card_box;
 static float g_mx, g_my;               // the pointer in the window, in points
 static char *g_result;
 static uint64_t g_drag_since;          // a picture is being dragged in another app
+static _Atomic uint64_t g_hold_until;  // a hand is on the picture, or has just pulled it away
+static _Atomic bool g_reshape;         // the window's shape was changed behind listen_where's back
 
 enum { A_AWARE, A_ENTER, A_POSITION, A_STATUS, A_LEAVE, A_DROP, A_FINISHED, A_DND, A_TYPES, A_COPY, A_URIS, A_TARGETS, A_CLIPBOARD, A_PROP, A_PROP2, A_PNG, A_JPEG, A_WEBP, A_GNOME, A_WORK, A_PID, A_OPACITY, A_TYPE, A_NOTE, A_TIME, A_MANY };
 static const char *const kAtoms[A_MANY] = { "XdndAware", "XdndEnter", "XdndPosition", "XdndStatus", "XdndLeave", "XdndDrop", "XdndFinished", "XdndSelection", "XdndTypeList", "XdndActionCopy", "text/uri-list", "TARGETS", "CLIPBOARD", "MACROPHAGE", "MACROPHAGE_PEEK", "image/png", "image/jpeg", "image/webp", "x-special/gnome-copied-files", "_NET_WORKAREA", "_NET_WM_PID", "_NET_WM_WINDOW_OPACITY", "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_NOTIFICATION", "TIMESTAMP" };
@@ -196,7 +198,7 @@ static void listen_where(bool everywhere, Box cell, Box card) {
         }
         if (card.w > 0 && card.h > 0) r[n++] = (xcb_rectangle_t){ (int16_t)(card.x * g_scale), (int16_t)(card.y * g_scale), (uint16_t)(card.w * g_scale), (uint16_t)(card.h * g_scale) };
     }
-    if (n == had_n && !memcmp(r, had, sizeof r)) return;
+    if (n == had_n && !memcmp(r, had, sizeof r) && !atomic_exchange(&g_reshape, false)) return;
     memcpy(had, r, sizeof r);
     had_n = n;
     xcb_shape_rectangles(g_x, XCB_SHAPE_SO_SET, XCB_SHAPE_SK_INPUT, XCB_CLIP_ORDERING_UNSORTED, g_win, 0, 0, (uint32_t)n, r);
@@ -420,7 +422,9 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
     }
     if (!g_labels) { g_labels = find_labels(); place = true; deafen_labels(); }
     if (place || !g_mapped) move_to(x, y);
-    listen_where(down, cell, card);
+    // Ubuntu's own desktop only takes over a drag that starts while the pointer is still on the
+    // window, and a quick hand is off the small picture before that.
+    listen_where(down || (g_wayland && now_ms() < atomic_load(&g_hold_until)), cell, card);
     draw(frame, fn, params, pn, food);
     if (g_labels) {
         static uint32_t had = 1;
@@ -596,23 +600,41 @@ static bool offers_files(xcb_client_message_event_t *m) {
 }
 
 // The finished picture going out.
-static struct { bool armed, tap, pic, going, sure, dropped; int x, y; xcb_window_t to; uint32_t version; char *path; uint64_t since; } g_out;
+static struct { bool armed, tap, pic, going, sure, dropped, hidden; int x, y; xcb_window_t to; uint32_t version; char *path; uint64_t since; } g_out;
+
+// Under Wayland the desktop lays an unseen window over each program that is not an X11 one, to take
+// files for it. When a drag comes to the same program as the one before, Ubuntu's desktop (mutter 50)
+// forgets to show it again, but it still answers. So the last one is kept, for when there is no other.
+static xcb_window_t g_bridge;
+static bool unseen(xcb_window_t w) {
+    xcb_get_window_attributes_reply_t *a = xcb_get_window_attributes_reply(g_x, xcb_get_window_attributes(g_x, w), NULL);
+    bool yes = a && a->_class == XCB_WINDOW_CLASS_INPUT_ONLY;
+    free(a);
+    return yes;
+}
 
 // The window under the pointer that takes files, and the version of the rules it follows.
-static xcb_window_t taker(int x, int y, uint32_t *version) {
+static xcb_window_t taker(int x, int y, uint32_t *version, bool *hidden) {
     xcb_window_t w = g_screen->root;
+    bool program = false;
+    *hidden = false;
     for (int depth = 0; depth < 32; depth++) {
         xcb_translate_coordinates_reply_t *t = xcb_translate_coordinates_reply(g_x, xcb_translate_coordinates(g_x, g_screen->root, w, (int16_t)x, (int16_t)y), NULL);
         xcb_window_t child = t ? t->child : 0;
         free(t);
-        if (!child) return 0;
+        if (!child) break;
         w = child;
         xcb_get_property_reply_t *r = prop(w, g_atom[A_AWARE], false);
         uint32_t v = r && r->value_len ? *(uint32_t *)xcb_get_property_value(r) : 0;
         free(r);
-        if (v >= 3) { *version = MIN(v, 5); return w; }
+        bool empty = g_wayland && unseen(w);
+        if (v >= 3) { *version = MIN(v, 5); if (empty) g_bridge = w; return w; }
+        if (!empty) program = true;
     }
-    return 0;
+    if (!g_wayland || program || !g_bridge) return 0;
+    *hidden = true;
+    *version = 5;
+    return g_bridge;
 }
 
 static void show_ghost(void) {
@@ -657,7 +679,8 @@ static void start_out(uint32_t t) {
     g_out.armed = false;
     if (!g_out.path || access(g_out.path, R_OK)) { post(strdup("gone")); return; }
     g_out.going = true;
-    g_out.sure = false;
+    atomic_store(&g_hold_until, now_ms() + 300);
+    g_out.sure = g_out.hidden = false;
     g_out.to = 0;
     xcb_set_selection_owner(g_x, g_win, g_atom[A_DND], t);
     free(xcb_grab_pointer_reply(g_x, xcb_grab_pointer(g_x, false, g_win, XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_BUTTON_MOTION, XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, 0, 0, t), NULL));
@@ -671,11 +694,13 @@ static void carry_out(int x, int y, uint32_t t) {
         xcb_map_window(g_x, g_ghost);
     }
     uint32_t version = 5;
-    xcb_window_t to = taker(x, y, &version);
+    bool hidden;
+    xcb_window_t to = taker(x, y, &version, &hidden);
     if (to == g_win) to = 0;
-    if (to != g_out.to) {
+    if (to != g_out.to || hidden != g_out.hidden) {
         if (g_out.to) tell(g_out.to, A_LEAVE, 0, 0, 0, 0);
         g_out.to = to;
+        g_out.hidden = hidden;
         g_out.version = version;
         g_out.sure = false;
         if (to) tell(to, A_ENTER, version << 24, g_atom[A_URIS], 0, 0);
@@ -973,6 +998,14 @@ static void button_down(xcb_button_press_event_t *b) {
     g_moved = !card;
     pthread_mutex_unlock(&g_mu);
     g_out.armed = card; g_out.tap = tap; g_out.pic = pic && !tap;
+    if (card && g_wayland) {
+        // At once, because the next frame may be too late. See mg_pose.
+        atomic_store(&g_hold_until, UINT64_MAX);
+        xcb_rectangle_t all = { 0, 0, (uint16_t)g_pw, (uint16_t)g_ph };
+        xcb_shape_rectangles(g_x, XCB_SHAPE_SO_SET, XCB_SHAPE_SK_INPUT, XCB_CLIP_ORDERING_UNSORTED, g_win, 0, 0, 1, &all);
+        xcb_flush(g_x);
+        atomic_store(&g_reshape, true);
+    }
     g_out.x = b->root_x; g_out.y = b->root_y;
 }
 
@@ -991,6 +1024,7 @@ static void moved(xcb_motion_notify_event_t *m) {
 
 static void button_up(xcb_button_release_event_t *b) {
     if (b->detail != 1) return;
+    atomic_store(&g_hold_until, 0);
     pthread_mutex_lock(&g_mu);
     g_moved = false;
     pthread_mutex_unlock(&g_mu);
@@ -1020,8 +1054,8 @@ static void message(xcb_client_message_event_t *m) {
         g_landing = g_source_files;
         if (g_source_files) xcb_convert_selection(g_x, g_win, g_atom[A_DND], g_atom[A_URIS], g_atom[A_PROP], g_drop_time);
         else tell(g_source, A_FINISHED, 0, 0, 0, 0);
-    } else if (m->type == g_atom[A_STATUS] && g_out.going && d[0] == g_out.to) g_out.sure = d[1] & 1;
-    else if (m->type == g_atom[A_FINISHED] && g_out.dropped && d[0] == g_out.to) end_out(g_out.version < 5 || d[1] & 1 ? "taken" : "back");
+    } else if (m->type == g_atom[A_STATUS] && g_out.going && (d[0] == g_out.to || g_out.hidden)) g_out.sure = d[1] & 1;
+    else if (m->type == g_atom[A_FINISHED] && g_out.dropped && (d[0] == g_out.to || g_out.hidden)) end_out(g_out.version < 5 || d[1] & 1 ? "taken" : "back");
 }
 
 static void selection(xcb_selection_notify_event_t *s) {

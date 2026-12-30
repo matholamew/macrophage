@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Macrophage</string>
-  <key>CFBundleDisplayName</key><string>Macrophage</string>
+  <key>CFBundleName</key><string>macrophage</string>
+  <key>CFBundleDisplayName</key><string>macrophage</string>
   <key>CFBundleIdentifier</key><string>app.macrophage.mac</string>
   <key>CFBundleExecutable</key><string>macrophage</string>
   <key>CFBundleIconFile</key><string>icon</string>
@@ -12,7 +12,7 @@
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSDesktopFolderUsageDescription</key><string>Your Mac saves screenshots on the Desktop. Macrophage looks there for new ones.</string>
-  <key>NSDocumentsFolderUsageDescription</key><string>Your screenshots are saved in Documents. Macrophage looks there for new ones.</string>
-  <key>NSDownloadsFolderUsageDescription</key><string>Your screenshots are saved in Downloads. Macrophage looks there for new ones.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Your Mac saves screenshots on the Desktop. macrophage looks there for new ones.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Your screenshots are saved in Documents. macrophage looks there for new ones.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Your screenshots are saved in Downloads. macrophage looks there for new ones.</string>
 </dict></plist>

@@ -123,6 +123,8 @@ struct App {
     queue: Vec<Job> = []
     eating: Option<Job> = .None
     sent: bool = false
+    /// The result can be grabbed. It can be from the moment it starts to come out.
+    offered: bool = false
     /// Something may have changed in the screenshot folder.
     look_now: bool = false
     changed: bool = false
@@ -299,7 +301,7 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
         { a, mut sh =>
             sh.window_with(.Cell, "Macrophage", ui.app.WindowSpec { kind: .OverlayHud { size: ui.Size { w: W, h: H }, level: .Floating, ignores_mouse: !on_mac(), visible: a.stay.out } })
             // Two open windows make Blood look around 60 times a second, so this one exists only while it is used.
-            if a.options { sh.window_with(.Options, "Macrophage settings", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: OPTIONS_W, h: OPTIONS_H }, close: .Hide } }) }
+            if a.options { sh.window_with(.Options, "macrophage settings", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: OPTIONS_W, h: OPTIONS_H }, close: .Hide } }) }
             sh.on_close(.Close)
             if a.stay.out { sh.every("tick", std.time.millis(if a.eating is .Some(_) || a.dragging || a.moving() { 16 } else { 33 }), Msg.Tick) }
             sh.every("look", std.time.millis(if a.hunt.trail.len() > 0 { 400 } else if a.hurried() { 500 } else { 60_000 }), Msg.Look)
@@ -421,7 +423,8 @@ fn App.event(mut a: App, e: str) needs { std.sys.Clock, Cell } {
     if w[0] == "over" { a.dragging = true; if a.eating is .None { a.body.scent = .Some(spot) } }
     else if w[0] == "out" { a.body.scent = .None }
     else if w[0] == "tap" { a.press() }
-    else if w[0] == "dismiss" { Cell.result(std.bytes.of_str("").view_of()); a.forget(); a.stay.left = 0.8 }
+    // A click on a picture that is still coming out does nothing: only a drag is meant this early.
+    else if w[0] == "dismiss" && a.eating is .None { Cell.result(std.bytes.of_str("").view_of()); a.forget(); a.stay.left = 0.8 }
     else if w[0] == "into" && w.len() > 1 { a.into = e[5..e.len()].clone(); a.prefs.beside = false; a.changed = true }
     // The rest of the time the cell is on its way before the file is anywhere near it.
     else if w[0] == "drag" && a.paused is .None { a.dragging = true; a.note = ""; a.stay.show(1.0) }
@@ -545,6 +548,7 @@ fn App.next_meal(mut a: App) needs { Cell } {
     Cell.result(std.bytes.of_str("").view_of())
     a.forget()
     a.sent = false
+    a.offered = false
     a.taken = false
     a.note = ""
     a.body.eat(j.spot)
@@ -571,12 +575,12 @@ fn App.live(mut a: App, dt: f32) needs { Cell } {
     // With more pictures waiting, the cell eats faster.
     if a.body.live(if a.queue.len() > 0 { dt * 2.5 } else { dt }, a.outcome) {
         a.eating = .None
-        a.stay.show(if a.outcome is .Some(true) { std.num.max(a.prefs.linger, 2).to_f32() } else { 5.0 })
-        if a.result is .Some(d) {
-            if d.why == "" {
-                Cell.result(std.bytes.of_str(d.path).view_of())
-            }
-        }
+        a.stay.show(if a.taken { 1.5 } else if a.outcome is .Some(true) { std.num.max(a.prefs.linger, 2).to_f32() } else { 5.0 })
+    }
+    let coming = a.outcome is .Some(true) && a.body.budding()
+    if coming && !a.offered {
+        a.offered = true
+        if a.result is .Some(d) { Cell.result(std.bytes.of_str(d.path).view_of()) }
     }
     let s = a.body.pose
     let resting = a.eating is .None && a.outcome is .Some(true)
@@ -586,11 +590,15 @@ fn App.live(mut a: App, dt: f32) needs { Cell } {
     let food = if resting { c.pic } else { s.food }
     let half = if resting { c.half } else { s.small * 0.8 }
     let pic: f32 = if resting { 2.0 } else { s.picture.to_f32() }
+    // What can be grabbed: the card, or the picture alone while it is still coming out.
+    let hold = if resting { At { x: c.x, y: c.y } } else { At { x: food.x - half, y: food.y - half } }
+    let wide = if resting { c.w } else { half * 2.0 }
+    let high = if resting { c.h } else if coming { half * 2.0 } else { 0.0 }
     let grid = if resting && a.near > 0.6 { c.rows.to_f32() * ROW } else { 0.0 }
     let hands = Cell.pose(
         shader.pack_frame(shader.frame_values((W * a.scale).to_u64(), (H * a.scale).to_u64(), a.clock, a.scale, 0.0, 0.0, 0.0)).view_of(),
         shader.pack_params(a.look.schema(), pose_values(s)).view_of(),
-        [food.x, food.y, half, s.dissolve, a.clock, pic, s.cell.x, s.cell.y, BIG, a.stay.fade, c.grid.x, c.grid.y, c.wide, grid, c.cols.to_f32(), c.rows.to_f32(), c.x, c.y, c.w, if resting { c.h } else { 0.0 }],
+        [food.x, food.y, half, s.dissolve, a.clock, pic, s.cell.x, s.cell.y, BIG, a.stay.fade, c.grid.x, c.grid.y, c.wide, grid, c.cols.to_f32(), c.rows.to_f32(), hold.x, hold.y, wide, high],
     )
     a.hover = (hands >> 2).to_u64()
     if !resting || hands & 1 == 0 { a.buttons = .Away } else if a.buttons == .Away { a.buttons = .First }

@@ -611,7 +611,7 @@ static HICON make_icon(void) {
 
 static void show_icon(DWORD how) {
     static HICON had;
-    NOTIFYICONDATAW d = { .cbSize = sizeof d, .hWnd = g_win, .uID = 1, .uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP, .uCallbackMessage = TELL_TRAY, .szTip = L"Macrophage" };
+    NOTIFYICONDATAW d = { .cbSize = sizeof d, .hWnd = g_win, .uID = 1, .uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP, .uCallbackMessage = TELL_TRAY, .szTip = L"macrophage" };
     HICON icon = how == NIM_DELETE ? NULL : make_icon();
     d.hIcon = icon;
     Shell_NotifyIconW(how, &d);

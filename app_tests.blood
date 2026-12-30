@@ -180,6 +180,7 @@ test "the drop leaves the cell round the picture" {
     let seen: u64 = 0
     for _ in 0..600u64 {
         if b.live(0.016, .Some(true)) { break }
+        assert b.budding() == (b.pose.picture == 2 && b.step != .Form)
         if b.step == .Bud && b.p > 0.0 { seen += 1; assert gap(b.pose.out, b.pose.food) < 0.01 }
     }
     assert seen > 20

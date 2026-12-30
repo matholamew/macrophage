@@ -1,0 +1,13 @@
+how to open macrophage the first time
+
+Windows stops it, because it is not signed with a paid certificate.
+You only need to do this once.
+
+1. If you are reading this inside the zip, go back, right-click the zip and
+   choose Extract All. Keep the folder where it can stay, such as Documents.
+2. Open Macrophage.exe. A box says "Windows protected your PC".
+3. Choose "More info". Only then is there a second button, "Run anyway".
+   Choose that.
+
+After that it lives near the clock, perhaps behind the ^ arrow.
+Take a screenshot to see it work.

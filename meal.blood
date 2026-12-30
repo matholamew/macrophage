@@ -95,6 +95,9 @@ pub fn Body.eat(mut b: Body, drop: At) {
     b.sniff = 0.0
 }
 
+/// Whether the result is on its way out, for everyone to see and to grab.
+pub fn Body.budding(b: Body) -> bool { b.step == .Bud || b.step == .LetGo }
+
 /// Moves to another corner at once. Only between meals.
 pub fn Body.settle(mut b: Body, home: At) {
     b.home = home

@@ -11,7 +11,7 @@ real_home=$HOME
 tools="${MACROPHAGE_TOOLS:-$real_home/Library/Caches/macrophage-build}"
 mkdir -p "$tools/tmp"
 export HOME="$tools" TMPDIR="$tools/tmp" BLOOD_CACHE_DIR="$tools/cache" BLOOD_PKG_CACHE="$tools/pkgs"
-if [ ! -x "$tools/.blood/bin/blood" ]; then
+if [ ! -x "$tools/.blood/toolchains/v0.0.28/blood" ]; then
     curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.sh -o "$tools/install-blood.sh"
     sh "$tools/install-blood.sh" --version 0.0.28 --root "$tools/.blood"
 fi

@@ -1,11 +1,13 @@
 #!/bin/sh
-# Builds Macrophage.app into build/. The Blood compiler, if it is not there yet, goes into .tools/.
+# Builds Macrophage.app into build/. The Blood compiler, if it is not there yet, goes into
+# ~/Library/Caches/macrophage-build, or the folder named in MACROPHAGE_TOOLS.
 #   ./build.sh           build and run the tests
 #   ./build.sh install   also copy the app into ~/Applications
 set -eu
 here=$(cd "$(dirname "$0")" && pwd -P)
 real_home=$HOME
-tools="$here/.tools"
+# Blood refuses a cache inside a git checkout, so none of this can live in the repo.
+tools="${MACROPHAGE_TOOLS:-$real_home/Library/Caches/macrophage-build}"
 mkdir -p "$tools/tmp"
 export HOME="$tools" TMPDIR="$tools/tmp" BLOOD_CACHE_DIR="$tools/cache" BLOOD_PKG_CACHE="$tools/pkgs"
 if [ ! -x "$tools/.blood/bin/blood" ]; then
@@ -13,7 +15,7 @@ if [ ! -x "$tools/.blood/bin/blood" ]; then
     sh "$tools/install-blood.sh" --version 0.0.28 --root "$tools/.blood"
 fi
 export PATH="$tools/.blood/bin:$PATH"
-# Blood refuses a cache inside the package folder, so build from a copy that sits beside the cache.
+# Nor may the cache be inside the package folder, so build from a copy that sits beside it.
 rm -rf "$tools/src" && mkdir -p "$tools/src"
 cp "$here"/*.blood "$here/package.lock" "$here"/cell_*.m "$here"/cell_*.c "$tools/src/"
 cd "$tools/src"
@@ -24,7 +26,17 @@ blood build . --release -o "$app/Contents/MacOS/macrophage"
 cp "$here/mac/Info.plist" "$app/Contents/"
 cp "$here/mac/icon.icns" "$app/Contents/Resources/"
 cp -R "$here/fonts" "$app/Contents/Resources/"
-codesign --force --sign "${SIGN_AS:--}" "$app"
+# The licenses of what is built into the app ask to be handed on with it.
+mkdir -p "$app/Contents/Resources/licenses"
+cp "$here/THIRD_PARTY.txt" "$app/Contents/Resources/licenses/"
+cp "$tools/.blood/default/LICENSE" "$app/Contents/Resources/licenses/Blood-LICENSE.txt"
+cp "$tools/.blood/default/THIRD-PARTY-NOTICES.md" "$app/Contents/Resources/licenses/Blood-THIRD-PARTY-NOTICES.md"
+# SIGN_AS="Developer ID Application: ..." signs the way Apple's notarizing asks for; without it, only for this Mac.
+if [ -n "${SIGN_AS:-}" ]; then
+    codesign --force --options runtime --timestamp --sign "$SIGN_AS" "$app"
+else
+    codesign --force --sign - "$app"
+fi
 echo "Built $app"
 if [ "${1:-}" = install ]; then
     mkdir -p "$real_home/Applications"

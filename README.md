@@ -33,8 +33,8 @@ In the menu bar or tray icon, with Control+Option+M (Ctrl+Alt+M on Windows and L
 
 ### Mac
 
-Needs macOS 14 or later and Apple's command line tools. The first run downloads the Blood compiler
-into `.tools/`; nothing else on the Mac changes.
+Needs a Mac with Apple silicon, macOS 15 or later, and Apple's command line tools. The first run downloads the Blood compiler
+into `~/Library/Caches/macrophage-build`; nothing else on the Mac changes.
 
     ./build.sh            # build/Macrophage.app, after running the tests
     ./build.sh install    # also copies it to ~/Applications

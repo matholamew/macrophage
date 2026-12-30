@@ -27,7 +27,24 @@ In the menu bar or tray icon, with Control+Option+M (Ctrl+Alt+M on Windows and L
 - Whether each result is copied, which folder it goes in, and its name, with `{name}`, `{date}` and `{time}`
 - Which corner, how long a result stays, whether to come out for a drag, and opening at login
 
+- Whether newer versions install themselves
+
 "Pause for an hour" is in the menu.
+
+## Updates
+
+Macrophage asks GitHub for the newest version a minute after it starts and every four hours after that. A newer one is
+fetched, checked and tried, and takes over while the cell is hidden. If it does not open its window within a
+minute, the version before comes back. You can turn this off under "on screen" in the settings.
+
+Each release has a list signed with a secret key (Ed25519), and the app contains the public one. It refuses a list with
+another signature, a file that does not match the list, and anything that is not newer. Your computer's own `curl`
+fetches the files, and nothing about you or your pictures is sent.
+
+On Ubuntu the package belongs to the administrator, so newer versions go in `~/.local/share/macrophage` and the
+installed program starts them. No password is needed.
+
+A copy in a folder that you cannot write to, or a Mac app opened straight from the downloads, does not update itself.
 
 ## Open it the first time
 
@@ -71,7 +88,18 @@ Needs Ubuntu 24.04 or later on an Intel or AMD computer. `.github/workflows/buil
 Settings are in `~/.config/macrophage`.
 
 GitHub builds the Windows and Ubuntu versions on every push, and uses the Windows one on a real desktop
-(`tests/windows.ps1`). They are under "Artifacts" on each run's page.
+(`tests/windows.ps1`). They are under "Artifacts" on each run's page. `tests/update.sh` lets each of them update itself
+from a pretend release.
+
+### Releasing a version
+
+1. Once: run `tools/make-keys.sh` on a Mac, and put the public key it prints in `KEY` in `update.blood`.
+2. Raise the version in `package.blood`, `update.blood` and `mac/Info.plist` (`tools/version.sh` checks that they agree)
+   and push to `main`.
+
+When every test has passed on all three systems, GitHub signs and publishes it, and installed copies fetch it within four
+hours. A push that leaves the version alone releases nothing. The secrets are only readable by the `release` job, which
+runs for `main` alone.
 
 ## What differs between systems
 
@@ -90,6 +118,7 @@ GitHub builds the Windows and Ubuntu versions on every push, and uses the Window
 | `meal.blood` | the cell's movements, as numbers over time |
 | `cell.blood` | the cell itself, a shader |
 | `recipe.blood`, `quantize.blood`, `png.blood` | turning pictures into other pictures |
+| `update.blood` | finding, checking and installing a newer version |
 | `view.blood` | labels and the options window |
 | `cell_mac.m`, `cell_win.c`, `cell_linux.c` | menu bar or tray, dragging, shortcut, folder watching, drawing the cell, for each system |
 

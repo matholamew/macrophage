@@ -253,3 +253,36 @@ test "the card stays on the window, off the cell, and never blows a picture up" 
         }
     }
 }
+
+// Signed with OpenSSL, by a key that was thrown away.
+priv const TEST_KEY: str = "069f636c187c07c7508687908247b0444d4b7c0904c702e456fe5344df5a9175"
+priv const TEST_LIST: str = "fac94c96cd7906778f7a522f11cefd061c92d724a9e93d5463337a2b8f4c503ba248fe96eda39c3133c57d96e208d080d88d2728bf1b9953e24af741d532e207\nmacrophage 0.2.0\nmac 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881 Macrophage-mac.zip\nlinux 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881 macrophage-linux.tar.gz\nwindows 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881 ../evil.zip\n"
+
+test "only a list with the right signature is believed" {
+    provide { crypto.Unaudited } {
+        let .Some(o) = read_list(TEST_LIST, TEST_KEY, "mac") else { assert false; return }
+        assert o.version == "0.2.0" && o.file == "Macrophage-mac.zip" && o.sum.starts_with("2d711642")
+        assert read_list(TEST_LIST.replace("0.2.0", "0.3.0"), TEST_KEY, "mac") is .None
+        assert read_list(TEST_LIST.replace("2d711642", "3d711642"), TEST_KEY, "mac") is .None
+        assert read_list("${TEST_LIST}more\n", TEST_KEY, "mac") is .None
+        assert read_list(TEST_LIST, "${TEST_KEY[0..62]}00", "mac") is .None
+        assert read_list(TEST_LIST, "", "mac") is .None
+        assert read_list(TEST_LIST, KEY, "mac") is .None
+        assert read_list("", TEST_KEY, "mac") is .None
+        // Even a signed list cannot name a file somewhere else.
+        assert read_list(TEST_LIST, TEST_KEY, "windows") is .None
+        assert read_list(TEST_LIST, TEST_KEY, "amiga") is .None
+    }
+}
+
+test "versions are compared as numbers, and nothing else is a version" {
+    assert newer("0.2.0", "0.1.0") && newer("0.10.0", "0.9.9") && newer("1.0.0", "0.99.99")
+    assert !newer("0.1.0", "0.1.0") && !newer("0.1.0", "0.2.0")
+    for v in ["", "1", "1.2", "1.2.3.4", "1.2.x", "../../x", "1..2", "-1.0.0", "1.0.0 ", "1.0.9999999"] { assert parts(v) is .None && !newer(v, "0.0.1") }
+    assert parts(VERSION) is .Some(_)
+}
+
+test "turning updates off survives a restart" {
+    assert Prefs.load(Prefs { update: false }.save()).update == false
+    assert Prefs.load("auto 1\n").update
+}

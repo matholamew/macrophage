@@ -1,10 +1,10 @@
 #!/bin/sh
-# Builds build/macrophage_<version>_amd64.deb for Ubuntu 24.04 and later.
+# Builds build/macrophage_<version>_amd64.deb for Ubuntu 24.04 and later, and the same program as
+# build/macrophage-linux.tar.gz, which is what an installed copy fetches to update itself.
 # Needs Blood 0.0.28 on the path and the packages that .github/workflows/build.yml installs.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd -P)
-version=$(sed -n 's/^ *version: "\(.*\)".*/\1/p' "$here/package.blood" | head -1)
-version=${version:-0.1.0}
+version=$("$here/tools/version.sh")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # Blood refuses a cache inside the package folder; ~/.cache is outside it.
@@ -27,7 +27,9 @@ cp THIRD_PARTY.txt "$root/usr/share/doc/macrophage/copyright"
 cp LICENSE linux/licenses/* "$root/usr/share/doc/macrophage/"
 blood_home="${BLOOD_ROOT:-$HOME/.blood}/default"
 for f in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do cp "$blood_home/$f" "$root/usr/share/doc/macrophage/Blood-$f"; done
+mkdir -p "$work/update" && cp -R "$app" "$work/update/macrophage" && cp -R "$root/usr/share/doc/macrophage" "$work/update/macrophage/licenses"
 sed "s/@VERSION@/$version/" linux/control > "$root/DEBIAN/control"
-chmod -R u=rwX,go=rX "$root"
+chmod -R u=rwX,go=rX "$root" "$work/update"
 mkdir -p build
+tar -czf build/macrophage-linux.tar.gz --owner=0 --group=0 -C "$work/update" macrophage
 dpkg-deb --root-owner-group --build "$root" "build/macrophage_${version}_amd64.deb"

@@ -1247,6 +1247,8 @@ int32_t mg_login(int32_t on) {
     if (on == 1) {
         ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
         exe[MAX(n, 0)] = 0;
+        // A newer copy in the home folder is replaced by the next one. The installed program finds it.
+        if (strstr(exe, "/macrophage/versions/")) strcpy(exe, "/usr/bin/macrophage");
         make_dirs(dir);
         FILE *f = fopen(at, "w");
         if (f) { fprintf(f, "[Desktop Entry]\nType=Application\nName=Macrophage\nExec=\"%s\"\nX-GNOME-Autostart-enabled=true\n", exe); fclose(f); }

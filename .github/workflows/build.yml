@@ -4,7 +4,7 @@ permissions:
   contents: read
 concurrency:
   group: ${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }} # a release is never cut short
 env:
   BLOOD_VERSION: 0.0.28
   BLOOD_CPU: generic # so the programs run on older processors too
@@ -21,7 +21,7 @@ jobs:
       - name: Install libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-19 lld-19 pkg-config patchelf libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libsystemd-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev
+          sudo apt-get install -y clang-19 lld-19 pkg-config patchelf libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libsystemd-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev xvfb mesa-vulkan-drivers dbus
           curl -fsSL -o "$RUNNER_TEMP/wgpu.zip" https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip
           echo "$WGPU_SHA256  $RUNNER_TEMP/wgpu.zip" | sha256sum -c
           sudo unzip -q "$RUNNER_TEMP/wgpu.zip" 'include/*' 'lib/*.so' -d /usr/local
@@ -38,7 +38,9 @@ jobs:
           ldd /usr/bin/macrophage
           ! ldd /usr/bin/macrophage | grep -q 'not found'
       - uses: actions/upload-artifact@v4
-        with: { name: macrophage-ubuntu, path: build/*.deb }
+        with: { name: macrophage-ubuntu, path: build/macrophage* }
+      - name: Update from one version to the next
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" tests/update.sh
 
   windows:
     runs-on: windows-2025
@@ -57,6 +59,9 @@ jobs:
         with: { name: macrophage-windows, path: build/Macrophage }
       - name: Use it on the desktop
         run: powershell -STA -ExecutionPolicy Bypass -File tests\windows.ps1
+      - name: Update from one version to the next
+        shell: bash
+        run: tests/update.sh
       - name: Contact sheet
         if: always()
         shell: powershell
@@ -83,3 +88,52 @@ jobs:
       - run: ditto -c -k --keepParent build/Macrophage.app build/Macrophage.zip
       - uses: actions/upload-artifact@v4
         with: { name: macrophage-mac, path: build/Macrophage.zip }
+      - name: Update from one version to the next
+        run: |
+          export PATH="$(brew --prefix openssl@3)/bin:$HOME/Library/Caches/macrophage-build/.blood/bin:$PATH"
+          export BLOOD_CACHE_DIR="$HOME/Library/Caches/macrophage-build/cache"
+          tests/update.sh
+      - name: Rehearse a release, with keys that are thrown away
+        run: |
+          export HOME="$RUNNER_TEMP/keys" && mkdir -p "$HOME" && tools/make-keys.sh --local
+          keep="$HOME/Library/Application Support/Macrophage keys"
+          mkdir -p "$RUNNER_TEMP/r/macrophage-mac" "$RUNNER_TEMP/r/macrophage-windows" "$RUNNER_TEMP/r/macrophage-ubuntu"
+          cp build/Macrophage.zip "$RUNNER_TEMP/r/macrophage-mac/"
+          touch "$RUNNER_TEMP/r/macrophage-windows/x" "$RUNNER_TEMP/r/macrophage-ubuntu/macrophage-linux.tar.gz" "$RUNNER_TEMP/r/macrophage-ubuntu/macrophage_0_amd64.deb"
+          export UPDATE_KEY="$(cat "$keep/update-key")" MAC_CERTIFICATE="$(openssl base64 -in "$keep/certificate.p12")" UPDATE_PUBLIC_KEY="$(cat "$keep/update-key.public")"
+          HOME=/Users/runner DRY_RUN=1 tools/release.sh "$RUNNER_TEMP/r"
+
+  # A push to main becomes a release when it brings a new version number, once every test has passed.
+  # Until update.blood names a public key there are no releases.
+  version:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    outputs: { release: "${{ steps.look.outputs.release }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - id: look
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          version=$(tools/version.sh)
+          if grep -q '^pub const KEY: str = ""' update.blood; then echo "No public key yet, so no release."
+          elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" >/dev/null 2>&1; then echo "$version is out already."
+          else echo "release=yes" >> "$GITHUB_OUTPUT"; echo "$version is new."; fi
+
+  # The only job that can read the secrets. It builds nothing and runs nobody else's actions.
+  release:
+    needs: [version, linux, windows, mac]
+    if: needs.version.outputs.release == 'yes'
+    runs-on: macos-15
+    timeout-minutes: 15
+    environment: release
+    permissions: { contents: write, actions: read }
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - name: Get the sources and what was built from them
+        run: |
+          gh auth setup-git
+          git init -q . && git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA" && git checkout -q FETCH_HEAD
+          gh run download "$GITHUB_RUN_ID" --dir "$RUNNER_TEMP/built" --name macrophage-mac --name macrophage-windows --name macrophage-ubuntu
+      - name: Sign and publish
+        env: { UPDATE_KEY: "${{ secrets.UPDATE_KEY }}", MAC_CERTIFICATE: "${{ secrets.MAC_CERTIFICATE }}" }
+        run: tools/release.sh "$RUNNER_TEMP/built"

@@ -1,6 +1,11 @@
 # Builds build\Macrophage\ (the program and its fonts). Needs Blood 0.0.28 on the path.
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
+foreach ($place in @("package.blood", ' version: "(.*)"'), @("update.blood", 'VERSION: str = "(.*)"')) {
+    $found = (Select-String -Path $place[0] -Pattern $place[1] | Select-Object -First 1).Matches.Groups[1].Value
+    if ($version -and $found -ne $version) { throw "$($place[0]) says $found instead of $version" }
+    $version = $found
+}
 # Blood refuses a cache inside the package folder.
 if (-not $env:BLOOD_CACHE_DIR) { $env:BLOOD_CACHE_DIR = Join-Path $env:LOCALAPPDATA "macrophage-build" }
 blood test .

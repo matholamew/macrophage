@@ -1,0 +1,315 @@
+/// Keeping Macrophage up to date. A few times a day it reads one short list from the releases on
+/// GitHub. The list is signed: without the secret key that belongs to `KEY` nobody can make one that
+/// this copy accepts. A newer version is fetched, checked against the list and tried once beside the
+/// old one. It takes over while the cell is hidden, and the old one comes back if it does not start.
+namespace macrophage
+
+/// The same as in `package.blood`; the build stops when they differ.
+pub const VERSION: str = "0.1.0"
+/// The public key updates are signed for, as 64 hex digits. While it is empty this copy never looks.
+pub const KEY: str = ""
+pub const RELEASES: str = "https://github.com/matholamew/macrophage/releases"
+
+/// Where updates come from. Only a test names another place, with a key of its own.
+pub struct Source { url: str, key: str, trial: bool = false }
+
+/// What the list says about this system.
+pub struct Offer { version: str, sum: str, file: str }
+
+/// Where this copy lives. `unit` is what gets replaced, `work` is for everything on its way.
+/// `tools` is the folder with the computer's own programs.
+pub struct Seat { unit: str, exe: str, work: str, tools: str }
+
+pub enum News { Nothing, Failed, Ready(str) }
+
+priv const MINUTE: u64 = 60_000_000_000
+/// How long a new version gets to open its window before the old one comes back.
+priv const PATIENCE: u64 = 60_000_000_000
+
+/// When to look again: soon after a look that failed, as with no network, and otherwise a few times a day.
+pub fn pause_after(failed: bool) -> u64 { if failed { 15 * MINUTE } else { 240 * MINUTE } }
+
+/// Three numbers with dots and nothing else, since a version becomes part of a path.
+pub fn parts(v: str) -> Option<[u64; 3]> {
+    let w = v.split(".")
+    if w.len() != 3 { return .None }
+    let out: [u64; 3] = [0, 0, 0]
+    for i in 0..3u64 {
+        if w[i].len() == 0 || w[i].len() > 6 { return .None }
+        for b in std.bytes.of_str(w[i]) { if b < 48 || b > 57 { return .None } }
+        out[i] = try { w[i].parse_u64()? } catch { _ => return .None }
+    }
+    .Some(out)
+}
+
+pub fn newer(a: str, b: str) -> bool {
+    let .Some(x) = parts(a) else { return false }
+    let .Some(y) = parts(b) else { return true }
+    for i in 0..3u64 { if x[i] != y[i] { return x[i] > y[i] } }
+    false
+}
+
+/// A file name that cannot lead anywhere else.
+priv fn plain(name: str) -> bool {
+    if name.len() == 0 || name.starts_with(".") || name.starts_with("-") { return false }
+    for b in std.bytes.of_str(name) {
+        if !((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95) { return false }
+    }
+    true
+}
+
+pub fn unhex(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let b = std.bytes.of_str(s)
+    if b.len() % 2 != 0 { return out }
+    for i in 0..b.len() / 2 {
+        let .Some(hi) = std.enc.hex_nibble(b[i * 2]) else { return [] }
+        let .Some(lo) = std.enc.hex_nibble(b[i * 2 + 1]) else { return [] }
+        out.push(hi * 16 + lo)
+    }
+    out
+}
+
+pub fn system_name() -> str { if on_mac() { "mac" } else if on_windows() { "windows" } else { "linux" } }
+
+/// Reads the list, if its signature is right. The first line is the signature of all that follows:
+///   macrophage 0.2.0
+///   mac SHA256 FILE
+pub fn read_list(text: str, key: str, system: str) -> Option<Offer> needs { crypto.Crypto } {
+    let cut = try { text.find("\n")? } catch { _ => return .None }
+    let body = text[cut + 1..text.len()].clone()
+    let good = try {
+        let k = crypto.ed25519.PublicKey.from_bytes(unhex(key).view_of())?
+        let s = crypto.ed25519.Signature.from_bytes(unhex(text[0..cut]).view_of())?
+        k.verify(std.bytes.of_str(body).view_of(), s)
+    } catch { _ => false }
+    if !good { return .None }
+    let lines = body.split("\n")
+    let head = lines[0].split(" ")
+    if head.len() != 2 || head[0] != "macrophage" || parts(head[1]) is .None { return .None }
+    for l in lines {
+        let w = l.split(" ")
+        if w.len() == 3 && w[0] == system && w[1].len() == 64 && plain(w[2]) { return .Some(Offer { version: head[1].clone(), sum: w[1].clone(), file: w[2].clone() }) }
+    }
+    .None
+}
+
+/// Finds out where this copy lives. Nothing for one that cannot be replaced, such as a fresh build
+/// or a Mac app that was opened without being moved out of the downloads.
+pub fn seat(self_path: str, dir: str, data: str, trial: bool) -> Option<Seat> needs { std.sys.Env } {
+    let exe = if on_windows() { self_path.replace("\\", "/") } else { self_path.clone() }
+    let folder = try { std.path.parent(exe)?.clone() } catch { _ => return .None }
+    if on_mac() {
+        if !exe.ends_with(".app/Contents/MacOS/macrophage") || exe.contains("/AppTranslocation/") { return .None }
+        return .Some(Seat { unit: exe[0..exe.len() - "/Contents/MacOS/macrophage".len()].clone(), exe, work: "$dir/update", tools: "/usr/bin/" })
+    }
+    // Beside the program, so that everything is on the same disk and can be moved in one go.
+    if on_windows() { return .Some(Seat { unit: folder, exe, work: "$folder/update", tools: "${std.os.env("SystemRoot") ?? "C:/Windows"}/System32/" }) }
+    // The package belongs to the administrator. New versions live in the home folder instead, and
+    // the installed one hands over to them.
+    if exe == INSTALLED || exe.starts_with("$data/versions/") || trial { return .Some(Seat { unit: data.clone(), exe, work: "$data/update", tools: "" }) }
+    .None
+}
+
+pub const INSTALLED: str = "/usr/lib/macrophage/macrophage"
+
+/// Where the Ubuntu version keeps its newer copies.
+pub fn data_in(home: str) -> str needs { std.sys.Env } {
+    let given = std.os.env("XDG_DATA_HOME") ?? ""
+    if given == "" { "$home/.local/share/macrophage" } else { "$given/macrophage" }
+}
+
+/// The newer copy that the installed Ubuntu version should start instead of itself.
+pub fn heir(self_path: str, data: str) -> Option<str> needs { std.sys.Fs } {
+    if !on_linux() || self_path != INSTALLED { return .None }
+    let v = try { std.sys.Fs.read_text("$data/current")?.trim().clone() } catch { _ => return .None }
+    let exe = "$data/versions/$v/macrophage"
+    if newer(v, VERSION) && there(exe) { .Some(exe) } else { .None }
+}
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.exists(path)? } catch { _ => false } }
+
+priv fn word_in(path: str) -> str needs { std.sys.Fs } { try { std.sys.Fs.read_text(path)?.trim().clone() } catch { _ => "" } }
+
+priv fn note_in(path: str, text: str) needs { std.sys.Fs } { try { std.sys.Fs.write(path, std.bytes.of_str(text))? } catch { _ => () } }
+
+/// The version that could not be put in place here. It is not tried again.
+pub fn refused(dir: str) -> str needs { std.sys.Fs } { word_in("$dir/refused.txt") }
+
+/// `curl` and `tar` come with every Mac and Windows, and the Ubuntu package asks for them.
+priv fn tool(at: Seat, name: str) -> str { "${at.tools}$name${if on_windows() { ".exe" } else { "" }}" }
+
+/// Runs a program without a window, and gives up on it when Macrophage wants to quit. Gives back
+/// what it wrote, or nothing if it failed.
+priv fn runs(program: str, args: Vec<str>, seconds: u64, asks: std.sync.Channel<u8>) -> Option<str> needs { std.sys.Process, std.sys.Clock } {
+    try {
+        let c = std.sys.command(program)
+        for a in args { std.sys.arg(mut c, a) }
+        let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })?
+        let said = std.bytes.Bytes.new()
+        let end = std.sys.Clock.now() + seconds * 1_000_000_000
+        loop {
+            // Nothing run here says more than a few words, so they fit in the pipe until the end.
+            let how = try { child.wait_within(200_000_000)? } catch { _ => { child.abort(); return .None } }
+            if how is .Some(end) {
+                try { while child.read_stdout_within(mut said, 200_000_000)? > 0 {} } catch { _ => () }
+                child.abort()
+                return if end is .Code { code: 0 } { .Some(try { said.to_str()?.trim().clone() } catch { _ => "" }) } else { .None }
+            }
+            if std.sys.Clock.now() > end || asks.is_closed() { child.abort(); return .None }
+        }
+    } catch { _ => .None }
+}
+
+priv fn fetch(at: Seat, url: str, to: str, seconds: u64, trial: bool, asks: std.sync.Channel<u8>) -> bool needs { std.sys.Process, std.sys.Clock } {
+    let proto = if trial { "=http,https" } else { "=https" }
+    runs(tool(at, "curl"), ["-q", "-fsSL", "--proto", proto.clone(), "--proto-redir", proto, "--max-redirs", "5", "--connect-timeout", "20", "--max-time", "$seconds", "--max-filesize", "300000000", "-o", to.clone(), url.clone()], seconds + 10, asks) is .Some(_)
+}
+
+/// Waits to be asked, then looks for a newer version and gets it ready.
+pub fn tend(from: Source, at: Seat, dir: str, asks: std.sync.Channel<u8>, news: std.sync.Channel<News>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, crypto.Crypto } {
+    loop {
+        let _ = try { asks.recv()? } catch { _ => return }
+        let _ = news.try_send(look(from, at, dir, asks))
+    }
+}
+
+priv fn look(from: Source, at: Seat, dir: str, asks: std.sync.Channel<u8>) -> News needs { std.sys.Fs, std.sys.Process, std.sys.Clock, crypto.Crypto } {
+    try {
+        if there(at.work) { std.sys.Fs.remove_tree(at.work)? }
+        std.sys.Fs.make_dir_all("${at.work}/new")?
+        let ready = get(from, at, dir, asks)
+        if ready is .Ready(_) { return ready }
+        std.sys.Fs.remove_tree(at.work)?
+        ready
+    } catch { _ => .Failed }
+}
+
+priv fn get(from: Source, at: Seat, dir: str, asks: std.sync.Channel<u8>) -> News needs { std.sys.Fs, std.sys.Process, std.sys.Clock, crypto.Crypto } {
+    let list = "${at.work}/update.txt"
+    if !fetch(at, "${from.url}/latest/download/update.txt", list, 60, from.trial, asks) { return .Failed }
+    let text = try { std.sys.Fs.read_text(list)? } catch { _ => return .Failed }
+    let .Some(o) = read_list(text, from.key, system_name()) else { return .Failed }
+    if !newer(o.version, VERSION) || o.version == refused(dir) { return .Nothing }
+    let pack = "${at.work}/${o.file}"
+    if !fetch(at, "${from.url}/download/v${o.version}/${o.file}", pack, 1200, from.trial, asks) { return .Failed }
+    let sum = try { std.crypto.sha256(std.sys.Fs.read(pack)?.view_of()) } catch { _ => return .Failed }
+    if unhex(o.sum) != sum.to_vec() { return .Failed }
+    if runs(tool(at, "tar"), ["-xf", pack, "-C", "${at.work}/new"], 300, asks) is .None { return .Failed }
+    // Whether it runs on this computer at all, and is what the list says it is.
+    if (runs(program_in(at.work), ["--version"], 60, asks) ?? "") != o.version {
+        if !asks.is_closed() { note_in("$dir/refused.txt", o.version) }
+        return .Nothing
+    }
+    .Ready(o.version)
+}
+
+priv fn program_in(work: str) -> str { if on_mac() { "$work/new/Macrophage.app/Contents/MacOS/macrophage" } else if on_windows() { "$work/new/Macrophage/Macrophage.exe" } else { "$work/new/macrophage/macrophage" } }
+
+/// Ends this program, after starting it once more to put the new version in place. Only comes back,
+/// with false, if that could not be started.
+pub fn hand_over(at: Seat, version: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    try {
+        let c = std.sys.command(at.exe)
+        for a in ["--take-over", version.clone()] { std.sys.arg(mut c, a) }
+        for a in args { std.sys.arg(mut c, a) }
+        let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })?
+        // Its input closes when this program is gone, which is how it knows. So end here, still holding it.
+        std.sys.Process.exit(0)
+        let_go(move child)
+    } catch { _ => false }
+}
+
+priv struct Move { from: str, to: str }
+
+/// All of them or none.
+priv fn swap(moves: Vec<Move>) -> bool needs { std.sys.Fs } {
+    for i in 0..moves.len() {
+        let ok = try { std.sys.Fs.rename(moves[i].from, moves[i].to)?; true } catch { _ => false }
+        if !ok { back(moves, i); return false }
+    }
+    true
+}
+
+priv fn back(moves: Vec<Move>, n: u64) needs { std.sys.Fs } {
+    for i in 0..n { let m = moves[n - 1 - i]; try { std.sys.Fs.rename(m.to, m.from)? } catch { _ => () } }
+}
+
+/// Which files go where, the old ones out of the way first.
+priv fn plan(at: Seat, version: str) -> Vec<Move> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let w = at.work
+    if on_mac() { return [Move { from: at.unit.clone(), to: "$w/old/Macrophage.app" }, Move { from: "$w/new/Macrophage.app", to: at.unit.clone() }] }
+    if on_linux() { return [Move { from: "$w/new/macrophage", to: "${at.unit}/versions/$version" }] }
+    let out: Vec<Move> = []
+    for e in std.sys.Fs.list("$w/new/Macrophage")? {
+        if there("${at.unit}/${e.name}") { out.push(Move { from: "${at.unit}/${e.name}", to: "$w/old/${e.name}" }) }
+        out.push(Move { from: "$w/new/Macrophage/${e.name}", to: "${at.unit}/${e.name}" })
+    }
+    out
+}
+
+/// Runs in the old program, once the window of that one is gone.
+pub fn take_over(at: Seat, dir: str, version: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    try { let _ = std.sys.Stdio.read_all_bytes(1024)? } catch { _ => () }
+    std.sys.Clock.sleep(std.time.millis(300))
+    let next = if on_linux() { "${at.unit}/versions/$version/macrophage" } else { at.exe.clone() }
+    let moves: Vec<Move> = []
+    let ok = try {
+        std.sys.Fs.make_dir_all("${at.work}/old")?
+        if on_linux() {
+            std.sys.Fs.make_dir_all("${at.unit}/versions")?
+            if there("${at.unit}/versions/$version") { std.sys.Fs.remove_tree("${at.unit}/versions/$version")? }
+        }
+        moves = plan(at, version)?
+        swap(moves)
+    } catch { _ => false }
+    if !ok { note_in("$dir/refused.txt", version); let _ = begin(at.unit, at.exe, args, "", version); return 1 }
+    let mark = "$dir/started.txt"
+    note_in(mark, "")
+    if begin(at.unit, next, args, mark, version) {
+        if on_linux() { note_in("${at.unit}/current", version); tidy(at.unit, version) }
+        return 0
+    }
+    back(moves, moves.len())
+    note_in("$dir/refused.txt", version)
+    let _ = begin(at.unit, at.exe, args, "", version)
+    1
+}
+
+/// Only the newest copy stays.
+priv fn tidy(data: str, version: str) needs { std.sys.Fs } {
+    try { for e in std.sys.Fs.list("$data/versions")? { if e.name != version { std.sys.Fs.remove_tree("$data/versions/${e.name}")? } } } catch { _ => () }
+}
+
+priv fn let_go(move child: std.sys.IoChild) -> bool needs { std.sys.Process } {
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(_) => true
+        .Err(e) => { let std.sys.IoDetachError { child: left, error: _ } = move e; left.abort(); false }
+    }
+}
+
+/// Starts a program for good. With a `mark` it waits until that file names the version, which
+/// Macrophage writes once its window is up. One that does not get there is stopped.
+priv fn begin(unit: str, exe: str, args: Vec<str>, mark: str, version: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    try {
+        // Opened the way a person would, so that the Mac treats it as the app and not as part of this one.
+        let c = std.sys.command(if on_mac() { "/usr/bin/open" } else { exe })
+        if on_mac() { for a in ["-n", "-g", unit.clone(), "--args"] { std.sys.arg(mut c, a) } }
+        for a in args { std.sys.arg(mut c, a) }
+        let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })?
+        let end = std.sys.Clock.now() + PATIENCE
+        while mark != "" {
+            if word_in(mark) == version { break }
+            let gone = try { child.wait_within(200_000_000)? is .Some(_) } catch { _ => true }
+            if (gone && !on_mac()) || std.sys.Clock.now() > end { child.abort(); return false }
+            if gone { std.sys.Clock.sleep(std.time.millis(200)) }
+        }
+        let_go(move child)
+    } catch { _ => false }
+}
+
+/// Starts the newer copy and lets this one end.
+pub fn pass_on(exe: str, args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { begin("", exe, args, "", "") }
+
+/// Says that this version's window is up.
+pub fn arrived(dir: str) needs { std.sys.Fs } { if there("$dir/started.txt") { note_in("$dir/started.txt", VERSION) } }

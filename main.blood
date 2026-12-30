@@ -3,6 +3,9 @@
 ///   macrophage --convert FILE  convert FILE with the recipe in use, without a window
 ///   macrophage --data DIR ...  keep the settings and results in DIR instead of the usual places
 ///   macrophage --watch DIR ... look for screenshots in DIR, for tests
+///   macrophage --updates URL KEY ... get updates from another place, signed for another key, for tests
+///   macrophage --version       say which version this is
+///   macrophage --take-over ... used by the app itself, see `update.blood`
 namespace macrophage
 
 /// The part that talks to the computer itself: `cell_mac.m`, `cell_linux.c` or `cell_win.c`.
@@ -60,6 +63,9 @@ pub fn on_windows() -> bool { std.os.target_os() == 2u8 }
 
 /// A picture on its way to the part that draws it: slot 1 or 2, or 3 for the whole result.
 struct Print { slot: i32, img: image.Image, png: Vec<u8> }
+
+/// How the app ended: the version to put in place now, or nothing.
+struct End { code: u8, renew: str = "" }
 
 struct Job { path: str, into: str, name: str, recipe: Recipe, spot: At, shot: bool }
 /// The buttons beside a finished picture. They show while the pointer is on it.
@@ -121,23 +127,43 @@ struct App {
     look_now: bool = false
     changed: bool = false
     quit: bool = false
+    /// Where updates come from, when this copy can be updated.
+    source: Option<Source> = .None
+    /// When to look for one, and the version that is ready to take over.
+    next_look: u64 = 0
+    looking: bool = false
+    fresh: str = ""
+    refused: str = ""
+    renew: bool = false
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, Cell } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, Cell, crypto.Unaudited } {
         let args = std.os.args()
         let home = try { std.os.env(if on_windows() { "USERPROFILE" } else { "HOME" })? } catch { _ => return say("macrophage: no home folder", 2) }
         let dir = settings_in(home)
         let results = results_in(home)
         let file = ""
         let given = ""
+        let source = Source { url: "$RELEASES", key: "$KEY" }
+        let coming = ""
+        let rest: Vec<str> = []
         let i: u64 = 0
         while i < args.len() {
-            if args[i] == "--data" && i + 1 < args.len() { dir = args[i + 1].clone(); results = "$dir/results"; i += 1 }
-            else if args[i] == "--watch" && i + 1 < args.len() { given = args[i + 1].clone(); i += 1 }
+            if args[i] == "--take-over" && i + 1 < args.len() { coming = args[i + 1].clone(); i += 2; continue }
+            rest.push(args[i].clone())
+            if args[i] == "--version" { try { std.sys.Stdio.write_out("$VERSION\n")? } catch { _ => return 1 }; return 0 }
+            else if args[i] == "--updates" && i + 2 < args.len() { source = Source { url: args[i + 1].clone(), key: args[i + 2].clone(), trial: true }; rest.push(args[i + 1].clone()); rest.push(args[i + 2].clone()); i += 2 }
+            else if args[i] == "--data" && i + 1 < args.len() { dir = args[i + 1].clone(); results = "$dir/results"; rest.push(args[i + 1].clone()); i += 1 }
+            else if args[i] == "--watch" && i + 1 < args.len() { given = args[i + 1].clone(); rest.push(args[i + 1].clone()); i += 1 }
             else if args[i] == "--convert" && i + 1 < args.len() { file = args[i + 1].clone(); i += 1 }
             i += 1
         }
+        let me = try { std.sys.Process.self_path()? } catch { _ => "" }
+        let data = data_in(home)
+        let at: Option<Seat> = if source.key == "" { .None } else { seat(me, dir, data, source.trial) }
+        if coming != "" { return if at is .Some(s) { take_over(s, dir, coming, rest) } else { 1 } }
+        if file == "" { if heir(me, data) is .Some(exe) { if pass_on(exe, rest) { return 0 } } }
         let first = false
         let book = try { Book.load(std.sys.Fs.read_text("$dir/settings.txt")?) } catch { _ => { first = true; Book.first() } }
         let prefs = try { Prefs.load(std.sys.Fs.read_text("$dir/choices.txt")?) } catch { _ => Prefs {} }
@@ -147,11 +173,13 @@ pub fn main() -> u8 {
         }
         let words = try { std.sys.Fs.read_text("$dir/results.txt")?.split("\n") } catch { _ => [] }
         let look = try { shader.load_source("cell", CELL)? } catch { e => return say("shader: $e", 1) }
-        let a = App { dir, results, book: move book, prefs, into: if words.len() > 1 { words[0].clone() } else { "" }, pattern: if words.len() > 1 && words[1] != "" { words[1].clone() } else { "{name}" }, body: Body {}, look: move look, given, changed: first }
+        let a = App { dir, results, book: move book, prefs, into: if words.len() > 1 { words[0].clone() } else { "" }, pattern: if words.len() > 1 && words[1] != "" { words[1].clone() } else { "{name}" }, body: Body {}, look: move look, given, changed: first, source: if at is .Some(_) { .Some(source) } else { .None }, refused: refused(dir) }
         if first {
             a.stay.show(7.0)
         }
-        run(move a)
+        let end = run(move a, at)
+        if end.renew != "" { if at is .Some(s) { let _ = hand_over(s, end.renew, rest) } }
+        end.code
     }
 }
 
@@ -193,22 +221,32 @@ fn convert(j: Job) -> Done needs { std.sys.Fs } {
     }
 }
 
-fn run(move a: App) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, Cell } {
+fn run(move a: App, at: Option<Seat>) -> End needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks, ui.WindowHost, crypto.Crypto, Cell } {
     let jobs = std.sync.Channel.new<Job>(4)
     let done = std.sync.Channel.new<Done>(4)
     let prints = std.sync.Channel.new<Print>(8)
+    let asks = std.sync.Channel.new<u8>(1)
+    let news = std.sync.Channel.new<News>(1)
+    let from = a.source.clone()
+    let dir = a.dir.clone()
     let code: u8 = 0
     scope {
         // Converting happens beside the drawing, so the cell never freezes on a big picture.
         let worker = fork { work(jobs, done, prints) }
-        code = window(mut a, jobs, done, prints)
+        // So does getting a newer version, which spends its time asleep.
+        let tender = fork { if at is .Some(s) { if from is .Some(f) { tend(f, s, dir, asks, news) } } }
+        code = window(mut a, jobs, done, prints, asks, news)
         jobs.close()
+        asks.close()
         worker.join_ok()
+        tender.join_ok()
     }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move done)
     std.sync.Channel.release(move prints)
-    code
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move news)
+    End { code, renew: if a.renew { a.fresh.clone() } else { "" } }
 }
 
 /// Sleeps until there is a picture to convert. Ends when the window goes.
@@ -243,7 +281,7 @@ fn print_result(path: str, prints: std.sync.Channel<Print>) needs { std.sys.Fs }
     } catch { _ => () }
 }
 
-fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, prints: std.sync.Channel<Print>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, ui.WindowHost, Cell } {
+fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, prints: std.sync.Channel<Print>, asks: std.sync.Channel<u8>, news: std.sync.Channel<News>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, ui.WindowHost, Cell } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     r.set_quit_policy(.Explicit)
@@ -264,7 +302,7 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
             if a.options { sh.window_with(.Options, "Macrophage settings", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: OPTIONS_W, h: OPTIONS_H }, close: .Hide } }) }
             sh.on_close(.Close)
             if a.stay.out { sh.every("tick", std.time.millis(if a.eating is .Some(_) || a.dragging || a.moving() { 16 } else { 33 }), Msg.Tick) }
-            sh.every("look", std.time.millis(if a.hunt.trail.len() > 0 { 400 } else { 60_000 }), Msg.Look)
+            sh.every("look", std.time.millis(if a.hunt.trail.len() > 0 { 400 } else if a.hurried() { 500 } else { 60_000 }), Msg.Look)
         },
         { id, a, mut v => if id == .Cell { cell_view(a, mut v) } else { options_view(a, mut v) } },
         { mut a, move msg, mut _cmds => a.on(msg) },
@@ -276,6 +314,8 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
             let up = Cell.attach(r.window_handle(.Cell), std.bytes.of_str(code).view_of())
             if up == 1 { return say("macrophage: already running", 0) }
             if up != 0 { return say("cell: ${trouble()}", 1) }
+            arrived(a.dir)
+            a.next_look = std.sys.Clock.now() + (if a.hurried() { 0 } else { 60_000_000_000 })
             a.login = Cell.login(-1) == 1
             Cell.drags(if a.prefs.drag { 1 } else { 0 })
             a.refold()
@@ -319,6 +359,8 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
             Cell.hide()
             say("hidden after ${Cell.frames()} frames", 0) }
         shown = a.stay.out
+        a.renewing(asks, news)
+        if a.renew { r.request_quit() }
         let menu = a.menu_text()
         if menu != a.menu { Cell.menu(std.bytes.of_str(menu).view_of()); a.menu = menu }
         if a.changed {
@@ -332,6 +374,27 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
         }
     }
     0
+}
+
+/// Whether this is a test of updating, which cannot wait for hours.
+fn App.hurried(a: App) -> bool { if a.source is .Some(s) { s.trial } else { false } }
+
+/// Asks for a newer version when it is time to, and makes room for one that is ready while nobody
+/// would notice.
+fn App.renewing(mut a: App, asks: std.sync.Channel<u8>, news: std.sync.Channel<News>) needs { std.sys.Clock, std.sys.Fs } {
+    if a.source is .None || a.quit { return }
+    let now = std.sys.Clock.now()
+    if news.try_recv() is .Ok(n) {
+        a.looking = false
+        a.next_look = now + (if a.hurried() { 3_000_000_000 } else { pause_after(n is .Failed) })
+        if n is .Ready(v) { a.fresh = v.clone() }
+        a.refused = refused(a.dir)
+    }
+    if !a.prefs.update { return }
+    if a.fresh == "" { if !a.looking && now >= a.next_look { a.looking = asks.try_send(1) is .Ok(_) }; return }
+    if a.stay.out || a.options || a.dragging || a.paused is .Some(_) || a.eating is .Some(_) || a.queue.len() > 0 || a.hunt.trail.len() > 0 || a.changed { return }
+    a.renew = true
+    a.quit = true
 }
 
 fn portrait(path: str) -> Option<image.Image> needs { std.sys.Fs } {

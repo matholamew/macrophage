@@ -77,13 +77,14 @@ pub fn Stay.live(mut s: Stay, dt: f32, held: bool) {
 
 /// `corner`: 0 bottom left, 1 bottom right, 2 top left, 3 top right.
 /// `skip`: screenshots under this many KB are left alone. `copy`: the result goes on the clipboard.
+/// `update`: a newer version puts itself in place while the cell is hidden.
 /// `linger`: seconds a finished picture stays on screen. 0 keeps it there until it is taken.
 @derive(Copy, Eq, Show)
-pub struct Prefs { auto: bool = true, drag: bool = true, trash: bool = false, beside: bool = false, corner: u64 = 0, linger: u64 = 30, copy: bool = true, skip: u64 = 0 }
+pub struct Prefs { auto: bool = true, drag: bool = true, trash: bool = false, beside: bool = false, corner: u64 = 0, linger: u64 = 30, copy: bool = true, skip: u64 = 0, update: bool = true }
 
 pub fn bit(b: bool) -> u64 { if b { 1 } else { 0 } }
 
-pub fn Prefs.save(p: Prefs) -> str { "auto ${bit(p.auto)}\ndrag ${bit(p.drag)}\ntrash ${bit(p.trash)}\nbeside ${bit(p.beside)}\ncorner ${p.corner}\nlinger ${p.linger}\ncopy ${bit(p.copy)}\nskip ${p.skip}\n" }
+pub fn Prefs.save(p: Prefs) -> str { "auto ${bit(p.auto)}\ndrag ${bit(p.drag)}\ntrash ${bit(p.trash)}\nbeside ${bit(p.beside)}\ncorner ${p.corner}\nlinger ${p.linger}\ncopy ${bit(p.copy)}\nskip ${p.skip}\nupdate ${bit(p.update)}\n" }
 
 /// Reads what `save` wrote. A line it does not understand changes nothing.
 pub fn Prefs.load(text: str) -> Prefs {
@@ -100,6 +101,7 @@ pub fn Prefs.load(text: str) -> Prefs {
         if w[0] == "drag" { p.drag = n == 1 }
         if w[0] == "trash" { p.trash = n == 1 }
         if w[0] == "copy" { p.copy = n == 1 }
+        if w[0] == "update" { p.update = n == 1 }
         if w[0] == "beside" { p.beside = n == 1 }
     }
     p

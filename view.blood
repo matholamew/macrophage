@@ -194,7 +194,7 @@ pub fn options_view(a: App, mut v: ui.View<Msg>) {
             }
             // Scrolls when the window is too short for a tab. Each tab keeps its own place.
             v.scroll("body${a.tab}", ui.Box { w: .Fill, h: .Fill, gap: 18.0 }) { mut v =>
-            if a.tab == 0 { pictures(a.book, a.sure, mut v) } else if a.tab == 1 { screenshots(a.prefs, mut v) } else if a.tab == 2 { results(a, mut v) } else { on_screen(a.prefs, a.login, mut v) }
+            if a.tab == 0 { pictures(a.book, a.sure, mut v) } else if a.tab == 1 { screenshots(a.prefs, mut v) } else if a.tab == 2 { results(a, mut v) } else { on_screen(a, mut v) }
             v.rect("end", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 10.0 } })
             }
         }
@@ -322,7 +322,9 @@ priv fn short(s: str) -> str { if s.len() > 22 { "${s[0..s.floor_char_boundary(2
 
 priv const CORNERS: [str; 4] = ["bottom left", "bottom right", "top left", "top right"]
 
-priv fn on_screen(p: Prefs, login: bool, mut v: ui.View<Msg>) {
+priv fn on_screen(a: App, mut v: ui.View<Msg>) {
+    let p = a.prefs
+    let login = a.login
     v.row("where", ui.Box { gap: 24.0, align: .Center }) { mut v =>
         // A small screen with a corner to click.
         let glass = v.style(ui.Style { bg: .Some(rgb(EDGE)), radius: 4.0, pad: ui.Insets { top: 1.0, left: 1.0, right: 1.0, bottom: 1.0 } })
@@ -356,6 +358,20 @@ priv fn on_screen(p: Prefs, login: bool, mut v: ui.View<Msg>) {
         choice(mut v, "on", "yes", login, if login { .Look } else { .Login })
         choice(mut v, "off", "no", !login, if login { .Login } else { .Look })
     }
+    if a.source is .None { return }
+    setting(mut v, "update", "updates", a.update_text()) { mut v =>
+        let q = p
+        q.update = true
+        choice(mut v, "on", "automatic", p.update, .Choose(q))
+        q.update = false
+        choice(mut v, "off", "off", !p.update, .Choose(q))
+    }
+}
+
+pub fn App.update_text(a: App) -> str {
+    if newer(a.refused, VERSION) { "version ${a.refused} could not be put in place here. get it from macrophage.app." }
+    else if a.prefs.update { "version $VERSION. a newer one takes over while the cell is hidden." }
+    else { "version $VERSION. it stays until you replace it yourself." }
 }
 
 priv fn corner(mut v: ui.View<Msg>, p: Prefs, i: u64) {

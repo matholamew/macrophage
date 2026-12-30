@@ -10,6 +10,7 @@ Package {
         Dep { name: "motion", source: .Blood }
         Dep { name: "image", source: .Blood }
         Dep { name: "shader", source: .Blood }
+        Dep { name: "crypto", source: .Blood }
     ]
     ffi: Ffi {
         symbols: ["mg_attach", "mg_pose", "mg_picture", "mg_result", "mg_poll", "mg_error", "mg_frames", "mg_folder", "mg_watch", "mg_shot", "mg_trash", "mg_menu", "mg_place", "mg_open", "mg_login", "mg_drags", "mg_fonts", "mg_copy", "mg_reveal", "mg_untrash", "mg_choose", "mg_pixels", "mg_stock", "mg_hide"]

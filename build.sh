@@ -5,6 +5,7 @@
 #   ./build.sh install   also copy the app into ~/Applications
 set -eu
 here=$(cd "$(dirname "$0")" && pwd -P)
+"$here/tools/version.sh" >/dev/null
 real_home=$HOME
 # Blood refuses a cache inside a git checkout, so none of this can live in the repo.
 tools="${MACROPHAGE_TOOLS:-$real_home/Library/Caches/macrophage-build}"
@@ -31,7 +32,7 @@ mkdir -p "$app/Contents/Resources/licenses"
 cp "$here/LICENSE" "$here/THIRD_PARTY.txt" "$app/Contents/Resources/licenses/"
 cp "$tools/.blood/default/LICENSE" "$app/Contents/Resources/licenses/Blood-LICENSE.txt"
 cp "$tools/.blood/default/THIRD-PARTY-NOTICES.md" "$app/Contents/Resources/licenses/Blood-THIRD-PARTY-NOTICES.md"
-# SIGN_AS="Developer ID Application: ..." signs the way Apple's notarizing asks for; without it, only for this Mac.
+# Without SIGN_AS the signature is only for this build. Releases are signed again, see tools/release.sh.
 if [ -n "${SIGN_AS:-}" ]; then
     codesign --force --options runtime --timestamp --sign "$SIGN_AS" "$app"
 else

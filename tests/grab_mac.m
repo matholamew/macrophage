@@ -52,8 +52,15 @@ int main(void) {
         grown(); [t mouseDown:at(NSEventTypeLeftMouseDown, 12, 340)]; [t mouseDragged:at(NSEventTypeLeftMouseDragged, 40, 340)];
         check("the edge of the card is the picture too", 0, 1, @"");
 
+        [t mouseDown:at(NSEventTypeLeftMouseDown, 100, 360)]; check("a button waits until it is let go", 0, 0, @"");
+        [t mouseDragged:at(NSEventTypeLeftMouseDragged, 102, 361)]; [t mouseUp:at(NSEventTypeLeftMouseUp, 102, 361)];
+        check("and then it counts", 0, 0, @"tap");
+
         [t mouseDown:at(NSEventTypeLeftMouseDown, 100, 360)]; [t mouseDragged:at(NSEventTypeLeftMouseDragged, 140, 300)]; [t mouseUp:at(NSEventTypeLeftMouseUp, 140, 300)];
-        check("a button is only a button", 0, 0, @"tap");
+        check("a drag that begins on a button takes the picture", 0, 1, @"");
+
+        small(); [t mouseDown:at(NSEventTypeLeftMouseDown, 100, 203)]; grown(); [t mouseUp:at(NSEventTypeLeftMouseUp, 100, 203)];
+        check("a quick click on the small picture puts it away", 0, 0, @"dismiss");
 
         [t mouseDown:at(NSEventTypeLeftMouseDown, 100, 260)]; [t mouseUp:at(NSEventTypeLeftMouseUp, 101, 260)];
         check("a click on the picture puts it away", 0, 0, @"dismiss");

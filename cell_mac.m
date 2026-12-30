@@ -127,8 +127,9 @@ static void draw(void *ctx, void *device, void *cmd, void *target, uint32_t w, u
 @property NSRect cell, result, buttons, card;
 @property NSPoint down;
 // The press began on the finished picture's card. The card moves and grows under a still pointer,
-// so what was grabbed is settled once, when the button goes down.
-@property BOOL held;
+// so what was grabbed is settled once, when the button goes down. All of the card can be dragged
+// out, and a button counts only when it is let go without having moved.
+@property BOOL held, tap, pic;
 @end
 
 @implementation MGTouch
@@ -157,13 +158,15 @@ static NSArray<NSURL *> *files_on(NSPasteboard *b) {
     self.held = NO;
     if (e.modifierFlags & NSEventModifierFlagControl) { post(@"options"); return; }
     self.down = [self at:e.locationInWindow];
-    if (NSPointInRect(self.down, self.buttons)) { post(@"tap"); return; }
-    self.held = g_result && (NSPointInRect(self.down, self.card) || NSPointInRect(self.down, self.result));
+    self.tap = NSPointInRect(self.down, self.buttons);
+    self.pic = !self.tap && g_result && NSPointInRect(self.down, self.result);
+    self.held = self.tap || self.pic || (g_result && NSPointInRect(self.down, self.card));
     if (!self.held) [self.window performWindowDragWithEvent:e];
 }
 // A click on the finished picture, without dragging it anywhere, puts it away.
 - (void)mouseUp:(NSEvent *)e {
-    if (self.held && g_result && e.clickCount == 1 && NSPointInRect([self at:e.locationInWindow], self.result)) post(@"dismiss");
+    if (self.held && self.tap) post(@"tap");
+    else if (self.held && self.pic && g_result && e.clickCount == 1) post(@"dismiss");
     self.held = NO;
 }
 - (void)mouseDragged:(NSEvent *)e {

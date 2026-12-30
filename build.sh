@@ -1,11 +1,13 @@
 #!/bin/sh
-# Builds Macrophage.app into build/. The Blood compiler, if it is not there yet, goes into .tools/.
+# Builds Macrophage.app into build/. The Blood compiler, if it is not there yet, goes into
+# ~/Library/Caches/macrophage-build, or the folder named in MACROPHAGE_TOOLS.
 #   ./build.sh           build and run the tests
 #   ./build.sh install   also copy the app into ~/Applications
 set -eu
 here=$(cd "$(dirname "$0")" && pwd -P)
 real_home=$HOME
-tools="$here/.tools"
+# Blood refuses a cache inside a git checkout, so none of this can live in the repo.
+tools="${MACROPHAGE_TOOLS:-$real_home/Library/Caches/macrophage-build}"
 mkdir -p "$tools/tmp"
 export HOME="$tools" TMPDIR="$tools/tmp" BLOOD_CACHE_DIR="$tools/cache" BLOOD_PKG_CACHE="$tools/pkgs"
 if [ ! -x "$tools/.blood/bin/blood" ]; then
@@ -13,7 +15,7 @@ if [ ! -x "$tools/.blood/bin/blood" ]; then
     sh "$tools/install-blood.sh" --version 0.0.28 --root "$tools/.blood"
 fi
 export PATH="$tools/.blood/bin:$PATH"
-# Blood refuses a cache inside the package folder, so build from a copy that sits beside the cache.
+# Nor may the cache be inside the package folder, so build from a copy that sits beside it.
 rm -rf "$tools/src" && mkdir -p "$tools/src"
 cp "$here"/*.blood "$here/package.lock" "$here"/cell_mac.m "$here"/cell_stub.c "$tools/src/"
 cd "$tools/src"

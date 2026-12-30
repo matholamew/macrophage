@@ -50,6 +50,8 @@ extern service Cell {
     fn stock(w: u32, h: u32, rgba: [u8], png: [u8]) = "mg_stock";
     /// Blood has hidden its window: the cell's own window goes too, where it has one.
     fn hide() = "mg_hide";
+    /// Brings one of Blood's windows in front of other programs'. A copy started by an update is not let there by itself.
+    fn front(host: u64) = "mg_front";
 }
 
 @derive(Copy, Eq)
@@ -153,6 +155,8 @@ struct App {
     now: bool = false
     /// The version this one has just replaced, when that was asked for.
     before: str = ""
+    /// The settings opened by themselves and still have to come to the front.
+    raise: bool = false
     refused: str = ""
     renew: bool = false
 }
@@ -337,7 +341,7 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
             if up != 0 { return say("cell: ${trouble()}", 1) }
             arrived(a.dir)
             a.before = came_from(a.dir)
-            if a.before != "" { a.tab = 3; a.options = true }
+            if a.before != "" { a.tab = 3; a.options = true; a.raise = true }
             a.next_look = std.sys.Clock.now() + (if a.hurried() { 0 } else { 60_000_000_000 })
             a.login = Cell.login(-1) == 1
             Cell.drags(if a.prefs.drag { 1 } else { 0 })
@@ -359,6 +363,7 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
                 let id = a.portrait
                 let _ = r.with_window(.Options) { mut w => id = w.replace_image(id, a.face.view_of(), FACE, FACE) }
                 a.portrait = id
+                if a.raise { a.raise = false; Cell.front(r.window_handle(.Options)) }
                 r.invalidate(.Options)
             }
         }

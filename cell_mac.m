@@ -501,6 +501,12 @@ int32_t mg_picture(int32_t slot, const uint8_t *path, size_t n) {
 void mg_pixels(int32_t slot, uint32_t w, uint32_t h, const uint8_t *px, size_t n) { (void)slot; (void)w; (void)h; (void)px; (void)n; }
 void mg_stock(uint32_t w, uint32_t h, const uint8_t *px, size_t n, const uint8_t *png, size_t m) { (void)w; (void)h; (void)px; (void)n; (void)png; (void)m; }
 void mg_hide(void) {}
+void mg_front(uint64_t host) {
+    @autoreleasepool {
+        [NSApp activateIgnoringOtherApps:YES];
+        [(__bridge NSWindow *)blood_mac_nswindow(host) makeKeyAndOrderFront:nil];
+    }
+}
 
 void mg_result(const uint8_t *p, size_t n) { @autoreleasepool { g_result = n ? str(p, n) : nil; } }
 

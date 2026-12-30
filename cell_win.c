@@ -378,6 +378,7 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
     return (on ? 1 : 0) | (down ? 2 : 0) | row << 2;
 }
 
+void mg_front(uint64_t host) { (void)host; }
 void mg_hide(void) { if (g_shown) { g_shown = false; ShowWindowAsync(g_win, SW_HIDE); } }
 void mg_result(const uint8_t *p, size_t n) { wchar_t *w = n ? wide_path(p, n) : NULL; lock(); free(g_result); g_result = w; unlock(); }
 static wchar_t *result_now(void) { lock(); wchar_t *w = g_result ? _wcsdup(g_result) : NULL; unlock(); return w; }

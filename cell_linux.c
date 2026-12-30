@@ -444,6 +444,7 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
     return (on ? 1 : 0) | (down ? 2 : 0) | row << 2;
 }
 
+void mg_front(uint64_t host) { (void)host; }
 void mg_hide(void) {
     if (!g_mapped) return;
     xcb_unmap_window(g_x, g_win);

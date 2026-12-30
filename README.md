@@ -34,7 +34,7 @@ In the menu bar icon, with Control+Option+M, or by right-clicking the cell. They
 
 ## Build
 
-Needs macOS 14 or later and Apple's command line tools. The first run downloads the Blood compiler
+Needs a Mac with Apple silicon, macOS 15 or later, and Apple's command line tools. The first run downloads the Blood compiler
 into `.tools/`; nothing else on the Mac changes.
 
     ./build.sh            # build/Macrophage.app, after running the tests

@@ -24,7 +24,17 @@ blood build . --release -o "$app/Contents/MacOS/macrophage"
 cp "$here/mac/Info.plist" "$app/Contents/"
 cp "$here/mac/icon.icns" "$app/Contents/Resources/"
 cp -R "$here/fonts" "$app/Contents/Resources/"
-codesign --force --sign "${SIGN_AS:--}" "$app"
+# The licenses of what is built into the app ask to be handed on with it.
+mkdir -p "$app/Contents/Resources/licenses"
+cp "$here/THIRD_PARTY.txt" "$app/Contents/Resources/licenses/"
+cp "$tools/.blood/default/LICENSE" "$app/Contents/Resources/licenses/Blood-LICENSE.txt"
+cp "$tools/.blood/default/THIRD-PARTY-NOTICES.md" "$app/Contents/Resources/licenses/Blood-THIRD-PARTY-NOTICES.md"
+# SIGN_AS="Developer ID Application: ..." signs the way Apple's notarizing asks for; without it, only for this Mac.
+if [ -n "${SIGN_AS:-}" ]; then
+    codesign --force --options runtime --timestamp --sign "$SIGN_AS" "$app"
+else
+    codesign --force --sign - "$app"
+fi
 echo "Built $app"
 if [ "${1:-}" = install ]; then
     mkdir -p "$real_home/Applications"

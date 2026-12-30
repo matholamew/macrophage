@@ -95,13 +95,19 @@ jobs:
           tests/update.sh
       - name: Rehearse a release, with keys that are thrown away
         run: |
-          export HOME="$RUNNER_TEMP/keys" && mkdir -p "$HOME" && tools/make-keys.sh --local
+          tools/make-keys.sh --local
           keep="$HOME/Library/Application Support/Macrophage keys"
           mkdir -p "$RUNNER_TEMP/r/macrophage-mac" "$RUNNER_TEMP/r/macrophage-windows" "$RUNNER_TEMP/r/macrophage-ubuntu"
           cp build/Macrophage.zip "$RUNNER_TEMP/r/macrophage-mac/"
           touch "$RUNNER_TEMP/r/macrophage-windows/x" "$RUNNER_TEMP/r/macrophage-ubuntu/macrophage-linux.tar.gz" "$RUNNER_TEMP/r/macrophage-ubuntu/macrophage_0_amd64.deb"
           export UPDATE_KEY="$(cat "$keep/update-key")" MAC_CERTIFICATE="$(openssl base64 -in "$keep/certificate.p12")" UPDATE_PUBLIC_KEY="$(cat "$keep/update-key.public")"
-          HOME=/Users/runner DRY_RUN=1 tools/release.sh "$RUNNER_TEMP/r"
+          DRY_RUN=1 tools/release.sh "$RUNNER_TEMP/r"
+
+      - name: The try-out for a real Mac, with the same keys
+        run: |
+          tests/try-update-mac.sh prepare && open -g ~/Applications/Macrophage.app && sleep 5
+          tests/try-update-mac.sh update
+          tests/try-update-mac.sh restore && [ ! -e ~/Applications/Macrophage.app ]
 
   # A push to main becomes a release when it brings a new version number, once every test has passed.
   # Until update.blood names a public key there are no releases.

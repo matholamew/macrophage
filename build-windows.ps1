@@ -10,4 +10,12 @@ New-Item -ItemType Directory -Force $app | Out-Null
 blood build . --release -o "$app\Macrophage.exe"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Copy-Item -Recurse -Force fonts $app
-Copy-Item -Force THIRD_PARTY.txt $app
+# The licenses of what is built in ask to be handed on with it.
+New-Item -ItemType Directory -Force "$app\licenses" | Out-Null
+Copy-Item -Force THIRD_PARTY.txt "$app\licenses"
+$blood = Split-Path (Split-Path (Get-Command blood).Source)
+foreach ($name in "LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt") {
+    $from = Get-ChildItem $blood -Recurse -File -Filter $name | Select-Object -First 1
+    if (-not $from) { throw "Blood's $name is not in $blood" }
+    Copy-Item -Force $from.FullName "$app\licenses\Blood-$name"
+}

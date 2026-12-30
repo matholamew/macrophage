@@ -2,7 +2,7 @@
 # It moves the mouse and empties the clipboard, so it is meant for a build machine.
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot)
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing @"
 using System; using System.Text; using System.Drawing; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Threading; using System.Windows.Forms;
 public static class Desk {
@@ -36,6 +36,8 @@ public static class Desk {
 // Another program's window: a file to drag out of, and a place to drop one.
 public static class Peer {
   public static volatile string Got = ""; public static volatile string Ended = "";
+  static Form shown;
+  public static void Leave() { shown.Invoke((Action)(() => shown.Hide())); }
   public static void Start(string file) {
     var t = new Thread(() => {
       var f = new Form { TopMost = true, Text = "Peer", FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Location = new Point(480, 0), Size = new Size(540, 420), BackColor = Color.SteelBlue };
@@ -44,7 +46,7 @@ public static class Peer {
       a.MouseDown += (s, e) => { Ended = a.DoDragDrop(new DataObject(DataFormats.FileDrop, new[] { file }), DragDropEffects.Copy).ToString(); };
       b.DragEnter += (s, e) => { e.Effect = DragDropEffects.Copy; };
       b.DragDrop += (s, e) => { var x = e.Data.GetData(DataFormats.FileDrop) as string[]; Got = x == null ? "nothing" : string.Join("|", x); };
-      f.Controls.Add(a); f.Controls.Add(b); Application.Run(f); });
+      f.Controls.Add(a); f.Controls.Add(b); shown = f; Application.Run(f); });
     t.SetApartmentState(ApartmentState.STA); t.IsBackground = true; t.Start(); }
 }
 "@
@@ -110,13 +112,28 @@ $large = At 235 400
 [Desk]::Glide($large[0], $large[1], 650, 290); Start-Sleep -Milliseconds 300; Shoot "5-dragging-out"; [Desk]::Up()
 Check "it can be dragged into another program" (Wait-For 4 { [Peer]::Got -like "*$($one.Name)" }) ([Peer]::Got)
 
-# Drag a picture in: down on the source, through a few moves, on to the cell
+Check "it leaves once that is done" (Wait-For 6 { -not (Cell).Shown })
+
+# Drag a picture in from a real Explorer window. The cell has to come out by itself.
 $before = @(Get-ChildItem $results).Count
 $belly = At 120 120
-[Desk]::Move(600, 80); Start-Sleep -Milliseconds 200; [Desk]::Down(); [Desk]::Glide(600, 80, 500, 300); Start-Sleep 1; Shoot "6-dragging-in"
-[Desk]::Glide(500, 300, $belly[0], $belly[1]); Start-Sleep -Milliseconds 500; [Desk]::Up()
+[Peer]::Leave()
+$folder = Join-Path $env:TEMP "photos"; New-Item -ItemType Directory -Force $folder | Out-Null
+Move-Item -Force -LiteralPath $photo $folder
+Start-Process explorer.exe $folder
+$null = Wait-For 15 { (New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationName -eq "photos" } }
+$view = (New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationName -eq "photos" } | Select-Object -First 1
+$view.Left = 470; $view.Top = 0; $view.Width = 550; $view.Height = 480; $view.Document.CurrentViewMode = 1; Start-Sleep 2
+$item = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]$view.HWND).FindAll("Descendants", [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like "a photo*" } | Select-Object -First 1
+if (-not $item) { throw "no file to drag in Explorer" }
+$b = $item.Current.BoundingRectangle; $ix = [int]($b.X + [Math]::Min(45, $b.Width / 2)); $iy = [int]($b.Y + $b.Height / 3)
+"      the file is at $ix, $iy"
+[Desk]::Move($ix, $iy); Start-Sleep -Milliseconds 300; [Desk]::Down(); [Desk]::Glide($ix, $iy, 500, 440)
+Check "it comes out while a file is dragged" (Wait-For 3 { (Cell).Shown }); Start-Sleep 1; Shoot "6-dragging-in"
+[Desk]::Glide(500, 440, $belly[0], $belly[1]); Start-Sleep -Milliseconds 500; Shoot "6b-over"; [Desk]::Up()
 Check "it eats a dragged picture" (Wait-For 12 { @(Get-ChildItem $results).Count -gt $before }) (@(Get-ChildItem $results | ForEach-Object Name) -join ", ")
-Check "the drag ended as a copy" ([Peer]::Ended -eq "Copy") ([Peer]::Ended)
+Check "the dragged file is still there" (@(Get-ChildItem $folder).Count -eq 1)
+$view.Quit()
 [Desk]::Move(900, 390); Start-Sleep 5; Shoot "7-eaten"
 $many = @(Get-ChildItem $results).Count
 [Desk]::Move($small[0], $small[1]); Start-Sleep 1; [Desk]::Glide($small[0], $small[1], $undo[0], $undo[1]); Start-Sleep -Milliseconds 300; Shoot "7b-undo"
@@ -133,6 +150,11 @@ $second = Start-Process $exe -PassThru; $null = $second.Handle
 Check "a second start leaves the first one alone" ($second.WaitForExit(8000) -and -not $app.HasExited) "exit code $($second.ExitCode)"
 Check "and opens the settings" (Wait-For 6 { Settings }); Start-Sleep 2; Shoot "9-settings-again"
 Check "they close again" (Close-Settings)
+foreach ($n in 1..3) {   # closed in the middle of opening
+    Start-Process $exe -Wait; $null = Wait-For 6 { Settings }; Start-Sleep -Milliseconds (250 * ($n - 1))
+    Check "closing at once works, try $n" (Close-Settings); Start-Sleep 1
+}
+Shoot "9b-closed-at-once"
 Check "it leaves after a while" (Wait-For 45 { -not (Cell).Shown }); Start-Sleep 1; Shoot "10-gone"
 foreach ($f in 0, 2) { foreach ($k in 0x11, 0x12, 0x4D) { [Desk]::keybd_event($k, 0, $f, [IntPtr]::Zero) } }
 Check "the settings open while it is hidden" (Wait-For 6 { Settings }); Start-Sleep 2; Shoot "11-settings-hidden"

@@ -51,7 +51,7 @@ running() { [ -n "$(pids "$1")" ]; }
 start() { "$program" --data "$run" --watch "$shots" --updates "http://127.0.0.1:$port" "$public" 2>>"$t/log" >/dev/null & }
 squeeze() { # FOLDER FILE
     if [ $os = linux ]; then tar -czf "$2" -C "$1" macrophage
-    elif [ $os = mac ]; then ditto -c -k --keepParent "$1/Macrophage.app" "$2"
+    elif [ $os = mac ]; then ditto -c -k "$1" "$2"
     else (cd "$1" && "$SYSTEMROOT/System32/tar.exe" -a -cf "$2" Macrophage); fi
 }
 trap 'stop; kill $web 2>/dev/null; rm -rf "$t"' EXIT
@@ -73,8 +73,8 @@ release() {
     local to=$site/download/v$1
     rm -rf "$t/pack" "$to"; mkdir -p "$t/pack" "$to"
     if [ $os = linux ]; then tar -xzf "$here/build/$pack" -C "$t/pack"
-    elif [ $os = mac ]; then cp -R "$here/build/Macrophage.app" "$t/pack/"
-    else cp -R "$here/build/Macrophage" "$t/pack/"; fi
+    elif [ $os = mac ]; then cp -R "$here/build/Macrophage.app" "$t/pack/"; cp "$here/mac/open.txt" "$t/pack/how to open macrophage.txt"
+    else cp -R "$here/build/Macrophage" "$t/pack/"; cp "$here/windows/open.txt" "$t/pack/Macrophage/how to open macrophage.txt"; fi
     cp "$2" "$t/pack/$inner"; chmod +x "$t/pack/$inner"
     [ $os = mac ] && codesign --force --sign "${SIGN_AS:--}" "$t/pack/Macrophage.app" 2>/dev/null
     touch "$to/Macrophage-mac.zip" "$to/Macrophage-windows.zip" "$to/macrophage-linux.tar.gz"

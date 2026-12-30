@@ -223,7 +223,7 @@ static NSImage *icon(void) {
         return YES;
     }];
     i.template = YES;
-    i.accessibilityDescription = @"Macrophage";
+    i.accessibilityDescription = @"macrophage";
     return i;
 }
 

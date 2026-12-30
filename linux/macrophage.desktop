@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Macrophage
+Name=macrophage
 Comment=Shrinks and converts screenshots
 Exec=/usr/bin/macrophage
 Icon=macrophage

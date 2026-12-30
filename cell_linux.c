@@ -799,7 +799,7 @@ static int say_nothing(sd_bus_message *q, void *u, sd_bus_error *e) { (void)u; (
 
 static int prop_text(sd_bus *b, const char *path, const char *iface, const char *name, sd_bus_message *m, void *u, sd_bus_error *e) {
     (void)b; (void)path; (void)iface; (void)u; (void)e;
-    static const char *const all[][2] = { { "Category", "ApplicationStatus" }, { "Id", "macrophage" }, { "Title", "Macrophage" }, { "Status", "Active" }, { "IconName", "" }, { "TextDirection", "ltr" } };
+    static const char *const all[][2] = { { "Category", "ApplicationStatus" }, { "Id", "macrophage" }, { "Title", "macrophage" }, { "Status", "Active" }, { "IconName", "" }, { "TextDirection", "ltr" } };
     for (size_t i = 0; i < sizeof all / sizeof *all; i++) if (!strcmp(all[i][0], name)) return sd_bus_message_append(m, "s", iface[4] == 'c' && !strcmp(name, "Status") ? "normal" : all[i][1]);
     return -ENOENT;
 }
@@ -1256,7 +1256,7 @@ int32_t mg_login(int32_t on) {
         if (strstr(exe, "/macrophage/versions/")) strcpy(exe, "/usr/bin/macrophage");
         make_dirs(dir);
         FILE *f = fopen(at, "w");
-        if (f) { fprintf(f, "[Desktop Entry]\nType=Application\nName=Macrophage\nExec=\"%s\"\nX-GNOME-Autostart-enabled=true\n", exe); fclose(f); }
+        if (f) { fprintf(f, "[Desktop Entry]\nType=Application\nName=macrophage\nExec=\"%s\"\nX-GNOME-Autostart-enabled=true\n", exe); fclose(f); }
     }
     if (on == 0) unlink(at);
     int32_t is = !access(at, F_OK);

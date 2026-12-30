@@ -16,8 +16,10 @@ ditto -x -k "$from/macrophage-mac/Macrophage.zip" "$work/mac"
 app=$work/mac/Macrophage.app
 "$here/tools/sign-mac.sh" "$app"
 
-ditto -c -k --keepParent "$app" "$out/Macrophage-mac.zip"
+cp "$here/mac/open.txt" "$work/mac/how to open macrophage.txt"
+ditto -c -k "$work/mac" "$out/Macrophage-mac.zip"
 mkdir "$work/windows" && cp -R "$from/macrophage-windows" "$work/windows/Macrophage"
+cp "$here/windows/open.txt" "$work/windows/Macrophage/how to open macrophage.txt"
 (cd "$work/windows" && zip -qrX "$out/Macrophage-windows.zip" Macrophage)
 cp "$from/macrophage-ubuntu/macrophage-linux.tar.gz" "$out/"
 cp "$from/macrophage-ubuntu/"macrophage_*_amd64.deb "$out/macrophage-ubuntu.deb"
@@ -26,5 +28,5 @@ ls -l "$out"
 if [ -n "${DRY_RUN:-}" ]; then exit 0; fi
 
 # Nobody sees it until every file is there.
-gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Macrophage $version" --generate-notes "$out"/*
+gh release create "v$version" --draft --target "$GITHUB_SHA" --title "macrophage $version" --notes-file "$here/tools/release-notes.md" --generate-notes "$out"/*
 gh release edit "v$version" --draft=false --latest

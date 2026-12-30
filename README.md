@@ -1,4 +1,4 @@
-# Macrophage
+# macrophage
 
 A white blood cell that lives in the menu bar or tray of your Mac, Windows or Ubuntu computer and eats pictures. Take a screenshot, or drag a
 picture onto the cell, and it gives back a smaller one in the format you chose.
@@ -14,9 +14,41 @@ Designed and directed by [matholamew](https://github.com/matholamew). Build assi
 - you start dragging a picture in another app
 - you pick "show the cell" in its menu
 
-The finished picture hangs beside the cell for 30 seconds, ready to be dragged somewhere, and then both leave.
+Drag the finished picture out as soon as it leaves the cell. It hangs there for 30 seconds, and then both leave.
 Point at it and it grows, with its size before and after and four buttons: copy, show in the file manager, redo with
 another blood type, undo. A click on it puts it away. The file stays in `~/Pictures/Macrophage`.
+
+## Get it
+
+Take the file for your computer from the [newest release](https://github.com/matholamew/macrophage/releases/latest).
+macrophage is not signed with a paid Apple or Microsoft certificate, so a Mac or a Windows computer stops it the first
+time. You only need to allow it once, and only do that for a copy from this repository.
+
+### Mac
+
+`Macrophage-mac.zip`, for a Mac with Apple silicon and macOS 15 or later.
+
+1. Open the zip and move macrophage to your Applications folder.
+2. Open it. Your Mac says that it was not opened. Choose **Done**, not "Move to Trash".
+3. Open **System Settings**, then **Privacy & Security**, and scroll down to **Security**.
+4. Beside the line about macrophage, choose **Open Anyway**, and enter your password. The button is only there for about
+   an hour after step 2. If it is gone, open the app again.
+5. If your Mac asks whether macrophage may look in the folder with your screenshots, allow it.
+
+### Windows
+
+`Macrophage-windows.zip`, for Windows 10 or 11.
+
+1. Right-click the zip and choose **Extract All**. Keep the folder where it can stay, such as Documents, and keep what is
+   in it together.
+2. Open `Macrophage.exe`. A box says "Windows protected your PC".
+3. Choose **More info**. Only then is there a second button, **Run anyway**. Choose that.
+
+### Ubuntu
+
+`macrophage-ubuntu.deb`, for Ubuntu 24.04 or later on an Intel or AMD computer. There is no warning to get past.
+
+    sudo apt install ./macrophage-ubuntu.deb
 
 ## Settings
 
@@ -34,7 +66,7 @@ In the menu bar or tray icon, with Control+Option+M (Ctrl+Alt+M on Windows and L
 
 ## Updates
 
-Macrophage asks GitHub for the newest version a minute after it starts and every four hours after that. A newer one is
+macrophage asks GitHub for the newest version a minute after it starts and every four hours after that. A newer one is
 fetched, checked and tried, and takes over while the cell is hidden. If it does not open its window within a
 minute, the version before comes back. You can turn this off under "on screen" in the settings.
 
@@ -47,19 +79,9 @@ installed program starts them. No password is needed.
 
 A copy in a folder that you cannot write to, or a Mac app opened straight from the downloads, does not update itself.
 
-## Open it the first time
-
-Macrophage is not signed with an Apple developer account, so your Mac blocks a downloaded copy at first. To allow it:
-
-1. Move Macrophage to your Applications folder and open it. Your Mac says it can't check it. Close that message, and
-   don't choose to move the app to the Trash.
-2. Within an hour, open System Settings, then Privacy & Security, scroll down to Security and choose Open Anyway.
-3. Enter your password.
-
-Only do this for a copy from this repository. If you would rather not, build it yourself, as below: an app built
-on your own Mac opens without this.
-
 ## Build
+
+An app built on your own computer opens without a warning.
 
 ### Mac
 
@@ -77,8 +99,8 @@ and, if you do not want the results, `~/Pictures/Macrophage`.
 
     .\build-windows.ps1   # build\Macrophage\, after running the tests
 
-Needs Windows 10 or 11 and Blood 0.0.28. Keep `Macrophage.exe` and its `fonts` folder together. The program is not
-signed, so Windows warns the first time: "More info", then "Run anyway". Settings are in `%APPDATA%\Macrophage`.
+Needs Windows 10 or 11 and Blood 0.0.28. Keep `Macrophage.exe` and its `fonts` folder together. Settings are in
+`%APPDATA%\Macrophage`.
 
 ### Ubuntu
 
@@ -107,7 +129,7 @@ runs for `main` alone. On a free account GitHub can only limit them like that in
 
 - **Windows:** a program cannot see what another one is dragging until it arrives, so the cell comes out for every
   dragged file, not only for pictures.
-- **Ubuntu:** Wayland does not let a program stay on top or listen for a shortcut, so Macrophage runs through XWayland.
+- **Ubuntu:** Wayland does not let a program stay on top or listen for a shortcut, so macrophage runs through XWayland.
   The shortcut then only works while another XWayland program is in front. For one that always works, add a custom
   shortcut in Ubuntu's keyboard settings that runs `macrophage`: starting it a second time opens the settings.
 

@@ -1,0 +1,16 @@
+how to open macrophage the first time
+
+Your Mac stops it, because it is not signed with a paid Apple account.
+You only need to do this once.
+
+1. Move macrophage to your Applications folder.
+2. Open it. Your Mac says that it was not opened.
+   Choose Done, not "Move to Trash".
+3. Open System Settings, then Privacy & Security, and scroll down to Security.
+4. Beside the line about macrophage, choose Open Anyway, and enter your password.
+   The button is only there for about an hour after step 2. If it is gone,
+   open the app again.
+5. If your Mac asks whether macrophage may look in the folder with your
+   screenshots, allow it.
+
+After that it lives in the menu bar. Take a screenshot to see it work.

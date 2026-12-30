@@ -68,6 +68,13 @@ function Picture($to) {
     0..14 | ForEach-Object { $g.DrawString("A line of text in a screenshot, number $_", $f, [Drawing.Brushes]::White, 40, 50 * $_) }
     $g.Dispose(); $b.Save($to); $b.Dispose()
 }
+# Writes a picture the way a slow program does: in parts, with pauses, holding the file open.
+function Slowly($to) {
+    $all = Join-Path $env:TEMP "whole.png"; Picture $all; $x = [IO.File]::ReadAllBytes($all)
+    $f = New-Object IO.FileStream $to, "Create", "Write", "ReadWrite"
+    for ($i = 0; $i -lt 4; $i++) { $n = [int]($x.Length / 4); $f.Write($x, $i * $n, $(if ($i -eq 3) { $x.Length - 3 * $n } else { $n })); $f.Flush($true); Start-Sleep -Milliseconds 900 }
+    $f.Close()
+}
 $pictures = [Environment]::GetFolderPath("MyPictures")
 $shots = Join-Path $pictures "Screenshots"; $results = Join-Path $pictures "Macrophage"
 New-Item -ItemType Directory -Force $shots | Out-Null
@@ -168,13 +175,14 @@ New-Item -ItemType Directory -Force $prefs | Out-Null
 [IO.File]::WriteAllText((Join-Path $prefs "choices.txt"), "auto 1`ndrag 1`ntrash 1`nbeside 0`ncorner 3`nlinger 30`ncopy 0`nskip 0`n")
 $app = Start-Process $exe -PassThru -RedirectStandardError "$out\err2.txt"; $null = $app.Handle
 Check "it starts again" (Wait-For 20 { Cell }); Start-Sleep 3
-$shot2 = Join-Path $shots "Screenshot 2026-12-30 202122.png"; Picture $shot2
-Check "the original goes to the Recycle Bin" (Wait-For 15 { -not (Test-Path $shot2) })
+$shot2 = Join-Path $shots "Screenshot 2026-12-30 202122.png"; Slowly $shot2
+Check "a slowly written screenshot is waited for, and the original goes to the Recycle Bin" (Wait-For 15 { -not (Test-Path $shot2) })
 $bin = (New-Object -ComObject Shell.Application).Namespace(10)
 Check "and is really in there" (@($bin.Items() | ForEach-Object Name) -like "*202122*")  (@($bin.Items() | ForEach-Object Name) -join ", ")
 Start-Sleep 5; Shoot "13-top-right"; "      $(Cell)"
 $r = (Cell).At
 Check "it is in the top right corner" ($r.X -ge [Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Right -and $r.T -le 0)
 Stop-Process $app -ErrorAction SilentlyContinue
+Check "a slow one came out whole" ([bool](Get-ChildItem $results -Filter "*202122*"))
 "--- what it wrote"; Get-Content "$out\err.txt", "$out\err2.txt"
 if ($bad) { "$bad failed"; exit 1 }

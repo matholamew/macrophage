@@ -362,7 +362,8 @@ fn App.event(mut a: App, e: str) needs { std.sys.Clock, Cell } {
     else if w[0] == "into" && w.len() > 1 { a.into = e[5..e.len()].clone(); a.prefs.beside = false; a.changed = true }
     // The rest of the time the cell is on its way before the file is anywhere near it.
     else if w[0] == "drag" && a.paused is .None { a.dragging = true; a.note = ""; a.stay.show(1.0) }
-    else if w[0] == "stir" { a.look_now = true }
+    // While a file is being written, the timer decides when to look again: two stirs can be too close.
+    else if w[0] == "stir" { if a.hunt.trail.len() == 0 { a.look_now = true } }
     else if w[0] == "options" { a.options = !a.options }
     else if w[0] == "gone" { a.note = "that file is gone"; a.stay.show(4.0) }
     else if w[0] == "taken" { a.stay.left = 1.5; a.taken = true }
@@ -579,7 +580,10 @@ fn App.hunting(mut a: App) needs { std.sys.Fs, std.sys.Clock, Cell } {
     for n in names {
         if !a.hunt.fresh(n) { continue }
         let path = "${a.folder}/$n"
-        if Cell.shot(std.bytes.of_str(path).view_of()) != 1 { continue }
+        let shot = Cell.shot(std.bytes.of_str(path).view_of())
+        // 2: another program still has it open for writing.
+        if shot == 2 { sights.push(Sight { name: n.clone(), size: 0 }); continue }
+        if shot != 1 { continue }
         let size = try { std.sys.Fs.stat(path)?.len } catch { _ => continue }
         if size > 0 && size < a.prefs.skip * 1000 { continue }
         sights.push(Sight { name: n.clone(), size })

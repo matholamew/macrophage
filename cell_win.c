@@ -831,13 +831,16 @@ int32_t mg_watch(const uint8_t *p, size_t n) {
 int32_t mg_shot(const uint8_t *p, size_t n) {
     wchar_t *w = wide_path(p, n);
     WIN32_FILE_ATTRIBUTE_DATA d;
-    BOOL ok = GetFileAttributesExW(w, GetFileExInfoStandard, &d);
+    BOOL ok = GetFileAttributesExW(w, GetFileExInfoStandard, &d) && !(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+    HANDLE f = ok ? CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL) : INVALID_HANDLE_VALUE;
+    bool busy = ok && f == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
     free(w);
-    if (!ok || d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return 0;
+    if (!ok) return 0;
     FILETIME now;
     GetSystemTimeAsFileTime(&now);
     uint64_t a = (uint64_t)now.dwHighDateTime << 32 | now.dwLowDateTime, b = (uint64_t)d.ftCreationTime.dwHighDateTime << 32 | d.ftCreationTime.dwLowDateTime;
-    return a < b || a - b < 300ull * 10000000;
+    return a < b || a - b < 300ull * 10000000 ? busy ? 2 : 1 : 0;
 }
 
 static const wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";

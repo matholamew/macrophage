@@ -26,6 +26,7 @@ static id<MTLDevice> g_device;
 static id<MTLRenderPipelineState> g_cell, g_meal;
 static id<MTLTexture> g_pics[3];
 static NSString *g_error, *g_result;
+static NSArray<NSString *> *g_row;       // the finished pictures that hang side by side, and "" for "+5"
 static NSMutableArray<NSString *> *g_events;
 static _Atomic uint64_t g_frames;
 
@@ -124,7 +125,9 @@ static void draw(void *ctx, void *device, void *cmd, void *target, uint32_t w, u
 }
 
 @interface MGTouch : NSView <NSDraggingSource>
-@property NSRect cell, result, buttons, card;
+@property NSRect cell, result, buttons, card, strip;
+// The file that was taken hold of. In a row it is settled when the button goes down, like the rest.
+@property (copy) NSString *path;
 @property NSPoint down;
 // The press began on the finished picture's card. The card moves and grows under a still pointer,
 // so what was grabbed is settled once, when the button goes down. All of the card can be dragged
@@ -139,6 +142,11 @@ static void draw(void *ctx, void *device, void *cmd, void *target, uint32_t w, u
 static NSArray<NSURL *> *files_on(NSPasteboard *b) {
     return [b readObjectsForClasses:@[NSURL.class] options:@{ NSPasteboardURLReadingFileURLsOnlyKey: @YES }] ?: @[];
 }
+// Which place in the row this is, counting from 1.
+- (int32_t)place:(NSPoint)p {
+    if (!g_row.count || !NSPointInRect(p, self.strip)) return 0;
+    return 1 + (int32_t)((p.x - self.strip.origin.x) / self.strip.size.width * g_row.count);
+}
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)d { return [self draggingUpdated:d]; }
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)d {
     if (d.draggingSource == self || !files_on(d.draggingPasteboard).count) return NSDragOperationNone;
@@ -151,6 +159,7 @@ static NSArray<NSURL *> *files_on(NSPasteboard *b) {
     NSArray<NSURL *> *files = files_on(d.draggingPasteboard);
     NSPoint p = [self at:d.draggingLocation];
     for (NSURL *f in files) post([NSString stringWithFormat:@"drop %d %d %@", MAX(0, (int)p.x), MAX(0, (int)p.y), f.path]);
+    if (files.count) post(@"all");
     return files.count > 0;
 }
 - (void)rightMouseDown:(NSEvent *)e { post(@"options"); }
@@ -158,8 +167,11 @@ static NSArray<NSURL *> *files_on(NSPasteboard *b) {
     self.held = NO;
     if (e.modifierFlags & NSEventModifierFlagControl) { post(@"options"); return; }
     self.down = [self at:e.locationInWindow];
-    self.tap = NSPointInRect(self.down, self.buttons);
-    self.pic = !self.tap && g_result && NSPointInRect(self.down, self.result);
+    int32_t k = [self place:self.down];
+    NSString *one = k > 0 && k <= (int32_t)g_row.count ? g_row[k - 1] : nil;
+    self.path = one ? one : g_result;
+    self.tap = NSPointInRect(self.down, self.buttons) || (one && !one.length);
+    self.pic = !self.tap && !one && g_result && NSPointInRect(self.down, self.result);
     self.held = self.tap || self.pic || (g_result && NSPointInRect(self.down, self.card));
     if (!self.held) [self.window performWindowDragWithEvent:e];
 }
@@ -172,16 +184,16 @@ static NSArray<NSURL *> *files_on(NSPasteboard *b) {
 - (void)mouseDragged:(NSEvent *)e {
     NSPoint now = [self at:e.locationInWindow];
     // A hand that shakes a little while clicking is not dragging.
-    if (!self.held || !g_result || hypot(now.x - self.down.x, now.y - self.down.y) < 4) return;
+    if (!self.held || !self.path.length || hypot(now.x - self.down.x, now.y - self.down.y) < 4) return;
     self.held = NO;
     // Another app may change or delete the result at any time: read it whole before decoding it.
-    NSData *bytes = [NSData dataWithContentsOfFile:g_result];
+    NSData *bytes = [NSData dataWithContentsOfFile:self.path];
     if (!bytes) { post(@"gone"); return; }
     // A relative URL puts nothing on the pasteboard, and AppKit then throws.
-    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:[NSURL fileURLWithPath:g_result].absoluteURL];
-    NSImage *icon = [[NSImage alloc] initWithData:bytes] ?: [NSWorkspace.sharedWorkspace iconForFile:g_result];
+    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:[NSURL fileURLWithPath:self.path].absoluteURL];
+    NSImage *icon = [[NSImage alloc] initWithData:bytes] ?: [NSWorkspace.sharedWorkspace iconForFile:self.path];
     // A picture cut off after its first bytes has no size, and a drag image must have one.
-    if (icon.size.width <= 0 || icon.size.height <= 0) icon = [NSWorkspace.sharedWorkspace iconForFile:g_result];
+    if (icon.size.width <= 0 || icon.size.height <= 0) icon = [NSWorkspace.sharedWorkspace iconForFile:self.path];
     CGFloat big = MAX(MAX(icon.size.width, icon.size.height), 1), w = icon.size.width / big * 90, h = icon.size.height / big * 90;
     NSPoint p = [self at:e.locationInWindow];
     [item setDraggingFrame:NSMakeRect(p.x - w / 2, p.y - h / 2, w, h) contents:icon];
@@ -191,7 +203,7 @@ static NSArray<NSURL *> *files_on(NSPasteboard *b) {
     return NSDragOperationCopy;
 }
 - (void)draggingSession:(NSDraggingSession *)s endedAtPoint:(NSPoint)p operation:(NSDragOperation)op {
-    post(op == NSDragOperationNone ? @"back" : @"taken");
+    post(op == NSDragOperationNone ? @"back" : [@"taken " stringByAppendingString:self.path ?: @""]);
 }
 @end
 
@@ -351,8 +363,23 @@ void mg_uncopy(void) {
     }
 }
 
+int32_t mg_ours(void) { @autoreleasepool { return NSPasteboard.generalPasteboard.changeCount == g_copied; } }
+
+// Several at once go as files alone: that is what mail and messages paste them from.
+static int32_t copy_files(NSArray<NSString *> *paths) {
+    NSMutableArray<NSURL *> *all = [NSMutableArray new];
+    for (NSString *f in paths) [all addObject:[NSURL fileURLWithPath:f].absoluteURL];
+    NSPasteboard *b = NSPasteboard.generalPasteboard;
+    [b clearContents];
+    BOOL done = [b writeObjects:all];
+    g_copied = b.changeCount;
+    return done ? 0 : -1;
+}
+
 int32_t mg_copy(const uint8_t *p, size_t n) {
     @autoreleasepool {
+        NSArray<NSString *> *several = [str(p, n) componentsSeparatedByString:@"\0"];
+        if (several.count > 1) return copy_files(several);
         NSString *path = str(p, n), *end = path.pathExtension.lowercaseString;
         NSData *bytes = [NSData dataWithContentsOfFile:path];
         if (!bytes) return -1;
@@ -454,7 +481,7 @@ int32_t mg_attach(uint64_t host, const uint8_t *msl, size_t n) {
 // Bit 0: the pointer is on the cell, the result or its buttons. Bit 1: the left button is down.
 // Above that: which button the pointer is on, counting from 1.
 int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t pn, const float *food, size_t n) {
-    if (fn > sizeof g_frame || pn > sizeof g_params || n < 20) return 0;
+    if (fn > sizeof g_frame || pn > sizeof g_params || n < 25) return 0;
     pthread_mutex_lock(&g_mu);
     memcpy(g_frame, frame, g_frame_n = fn);
     memcpy(g_params, params, g_params_n = pn);
@@ -467,6 +494,7 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
         g_touch.result = NSMakeRect(food[0] - half_w, food[1] - half_h, half_w * 2, half_h * 2);
         g_touch.card = NSMakeRect(food[16], food[17], food[18], food[19]);
         g_touch.buttons = NSMakeRect(food[10], food[11], food[12], food[13]);
+        g_touch.strip = NSMakeRect(food[20], food[21], food[22], food[23]);
         // Empty parts of the window must not block what is under them. While a button is down the
         // window listens everywhere, so that a file can be dropped on a label.
         NSWindow *w = g_touch.window;
@@ -480,7 +508,7 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
         BOOL down = (NSEvent.pressedMouseButtons & 1) != 0, hot = on || down;
         if (w && w.ignoresMouseEvents == hot) w.ignoresMouseEvents = !hot;
         if (w && fabs(w.alphaValue - food[9]) > 0.001) w.alphaValue = food[9];
-        return (on ? 1 : 0) | (down ? 2 : 0) | row << 2;
+        return (on ? 1 : 0) | (down ? 2 : 0) | row << 2 | [g_touch place:p] << 16;
     }
 }
 
@@ -514,8 +542,21 @@ int32_t mg_picture(int32_t slot, const uint8_t *path, size_t n) {
     }
 }
 
-// The Mac reads pictures by itself, and Blood hides the one window there is.
-void mg_pixels(int32_t slot, uint32_t w, uint32_t h, const uint8_t *px, size_t n) { (void)slot; (void)w; (void)h; (void)px; (void)n; }
+// A picture that Blood has made or kept, with straight alpha. The rest the Mac reads by itself.
+void mg_pixels(int32_t slot, uint32_t w, uint32_t h, const uint8_t *px, size_t n) {
+    if (slot < 1 || slot > 2 || !w || !h || n < (size_t)w * h * 4) return;
+    @autoreleasepool {
+        NSMutableData *d = [NSMutableData dataWithBytes:px length:(size_t)w * h * 4];
+        uint8_t *q = d.mutableBytes;
+        for (size_t i = 0; i < (size_t)w * h; i++) { uint32_t a = q[i * 4 + 3]; for (int k = 0; k < 3; k++) q[i * 4 + k] = (uint8_t)((q[i * 4 + k] * a + 127) / 255); }
+        id<MTLTexture> t = [g_device newTextureWithDescriptor:[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO]];
+        [t replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:q bytesPerRow:w * 4];
+        pthread_mutex_lock(&g_mu);
+        if (t) g_pics[slot] = t;
+        pthread_mutex_unlock(&g_mu);
+    }
+}
+// Blood hides the one window there is.
 void mg_stock(uint32_t w, uint32_t h, const uint8_t *px, size_t n, const uint8_t *png, size_t m) { (void)w; (void)h; (void)px; (void)n; (void)png; (void)m; }
 void mg_hide(void) {}
 void mg_front(uint64_t host) {
@@ -525,6 +566,7 @@ void mg_front(uint64_t host) {
     }
 }
 
+void mg_row(const uint8_t *p, size_t n) { @autoreleasepool { g_row = n ? [str(p, n) componentsSeparatedByString:@"\0"] : nil; } }
 void mg_result(const uint8_t *p, size_t n) { @autoreleasepool { g_result = n ? str(p, n) : nil; } }
 
 int64_t mg_poll(uint8_t *out, size_t cap) {

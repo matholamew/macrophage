@@ -88,8 +88,15 @@ static int32_t g_corner;
 static bool g_replace = true, g_shown, g_over, g_moving, g_carrying, g_drags, g_dragged;
 static Box g_result_box, g_button_box, g_card_box;
 static wchar_t *g_result;
+enum { ROW = 8 };
+static wchar_t *g_row[ROW];            // the finished pictures that hang side by side, and "" for "+5"
+static int g_row_n;
+static Box g_row_box;
+static wchar_t *g_held;                // the file that was taken hold of
 
 static bool in(Box b, float x, float y) { return x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h; }
+// Which place in the row this is, counting from 1.
+static int place_at(float x, float y) { return g_row_n && in(g_row_box, x, y) ? 1 + MIN(g_row_n - 1, (int)((x - g_row_box.x) / g_row_box.w * (float)g_row_n)) : 0; }
 static bool left_down(void) { return GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) < 0; }
 
 void mg_place(int32_t corner) { g_corner = corner; g_replace = true; }
@@ -359,7 +366,7 @@ static void draw(const uint8_t *frame, size_t fn, const uint8_t *params, size_t 
 // Above that: which button the pointer is on, counting from 1.
 int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t pn, const float *food, size_t n) {
     static int fresh;
-    if (fn < 16 || n < 20 || !g_win) return 0;
+    if (fn < 16 || n < 25 || !g_win) return 0;
     const float *f = (const float *)frame;
     int w = (int)f[0], h = (int)f[1];
     if (w <= 0 || h <= 0) return 0;
@@ -371,6 +378,7 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
     g_result_box = (Box){ food[0] - half * g_ratio[2][0], food[1] - half * g_ratio[2][1], half * g_ratio[2][0] * 2, half * g_ratio[2][1] * 2 };
     g_button_box = (Box){ food[10], food[11], food[12], food[13] };
     g_card_box = (Box){ food[16], food[17], food[18], food[19] };
+    g_row_box = (Box){ food[20], food[21], food[22], food[23] };
     bool card = g_result && food[19] > 0, down = g_over || g_moving || (g_dragged && left_down());
     if (!down) g_dragged = false;
     int x = g_px, y = g_py;
@@ -381,6 +389,10 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
     bool on = (hypotf(mx - food[6], my - food[7]) < food[8] * 1.1f || (card && in((Box){ food[16], food[17], food[18], food[19] }, mx, my))) && (g_carrying || WindowFromPoint(p) == g_win);
     int32_t row = 0;
     if (on && food[13] > 0 && in(g_button_box, mx, my)) row = 1 + (int32_t)((my - food[11]) / food[13] * food[15]) * (int32_t)food[14] + (int32_t)((mx - food[10]) / food[12] * food[14]);
+    // While one is being carried off, the others it passes over do not count.
+    lock();
+    int32_t place = on && !g_carrying ? place_at(mx, my) : 0;
+    unlock();
     RECT solid = { 0 };
     if (down) solid = (RECT){ 0, 0, w, h };
     else if (card) solid = (RECT){ MAX(0, (int)(food[16] * g_scale)), MAX(0, (int)(food[17] * g_scale)), MIN(w, (int)((food[16] + food[18]) * g_scale)), MIN(h, (int)((food[17] + food[19]) * g_scale)) };
@@ -393,7 +405,7 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
         if (GetWindowRect(g_labels, &r) && (r.left != x || r.top != y)) SetWindowPos(g_labels, g_win, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         blood_win_set_window_opacity(g_labels, fmaxf(0, fminf(1, food[9])));
     }
-    return (on ? 1 : 0) | (down ? 2 : 0) | row << 2;
+    return (on ? 1 : 0) | (down ? 2 : 0) | row << 2 | place << 16;
 }
 
 // Windows only lets the program in use come to the front, and a copy started by an update is not that one.
@@ -407,7 +419,18 @@ void mg_front(uint64_t host) {
 }
 void mg_hide(void) { if (g_shown) { g_shown = false; ShowWindowAsync(g_win, SW_HIDE); } }
 void mg_result(const uint8_t *p, size_t n) { wchar_t *w = n ? wide_path(p, n) : NULL; lock(); free(g_result); g_result = w; unlock(); }
-static wchar_t *result_now(void) { lock(); wchar_t *w = g_result ? _wcsdup(g_result) : NULL; unlock(); return w; }
+static wchar_t *held_now(void) { lock(); wchar_t *w = g_held ? _wcsdup(g_held) : NULL; unlock(); return w; }
+void mg_row(const uint8_t *p, size_t n) {
+    lock();
+    while (g_row_n) free(g_row[--g_row_n]);
+    for (size_t at = 0; n && at <= n && g_row_n < ROW;) {
+        size_t end = at;
+        while (end < n && p[end]) end++;
+        g_row[g_row_n++] = wide_path(p + at, end - at);
+        at = end + 1;
+    }
+    unlock();
+}
 
 // ---- Files dragged in ----
 
@@ -448,6 +471,7 @@ static HRESULT STDMETHODCALLTYPE in_drop(IDropTarget *t, IDataObject *d, DWORD k
             say_at("drop", p, w);
             free(w);
         }
+        if (n) post("all");
         ReleaseStgMedium(&m);
     }
     // Never "moved": the program the file came from would then delete it.
@@ -462,9 +486,10 @@ static IDropTarget g_in = { &g_in_table };
 // ---- The finished picture dragged out ----
 
 static void carry_out(void) {
-    wchar_t *path = result_now();
+    wchar_t *path = held_now();
     PIDLIST_ABSOLUTE id = NULL;
     if (!path || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES || FAILED(SHParseDisplayName(path, NULL, &id, 0, NULL))) { free(path); post("gone"); return; }
+    char *taken = narrow(path, "taken ");
     free(path);
     IShellFolder *in_folder = NULL;
     PCUITEMID_CHILD child = NULL;
@@ -480,8 +505,9 @@ static void carry_out(void) {
         HRESULT hr = SHDoDragDrop(g_win, data, NULL, DROPEFFECT_COPY, &effect);
         g_carrying = false;
         IDataObject_Release(data);
-        post(hr == DRAGDROP_S_DROP && effect != DROPEFFECT_NONE ? "taken" : "back");
+        post(hr == DRAGDROP_S_DROP && effect != DROPEFFECT_NONE ? taken : "back");
     }
+    free(taken);
     CoTaskMemFree(id);
 }
 
@@ -523,8 +549,11 @@ static HGLOBAL picture_block(void) {
     return g;
 }
 
+// `path` is one file, or several with line breaks between them. Several go as files alone: that is what
+// mail and messages paste them from.
 static LRESULT copy_file(const wchar_t *path) {
-    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return -1;
+    bool several = wcschr(path, L'\n') != NULL;
+    if (!several && GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return -1;
     // Another program may be looking at the clipboard just now.
     int tries = 0;
     while (!OpenClipboard(g_win)) { if (++tries == 20) return -1; Sleep(10); }
@@ -536,10 +565,11 @@ static LRESULT copy_file(const wchar_t *path) {
         d->pFiles = sizeof *d;
         d->fWide = TRUE;
         memcpy(d + 1, path, n - sizeof(wchar_t));
+        for (wchar_t *c = (wchar_t *)(d + 1); *c; c++) if (*c == L'\n') *c = 0;
         GlobalUnlock(g);
         if (!SetClipboardData(CF_HDROP, g)) GlobalFree(g);
     }
-    HGLOBAL b = picture_block();
+    HGLOBAL b = several ? NULL : picture_block();
     if (b && !SetClipboardData(CF_DIB, b)) GlobalFree(b);
     CloseClipboard();
     return 0;
@@ -940,8 +970,13 @@ static LRESULT CALLBACK on_message(HWND w, UINT m, WPARAM a, LPARAM b) {
         float x = (float)(from.x - g_px) / g_scale, y = (float)(from.y - g_py) / g_scale;
         // The card grows under the pointer, so a quick hand may hold any part of it: all of it can be
         // dragged out, and a button counts only when it is let go without having moved.
-        tap = in(g_button_box, x, y);
-        pic = !tap && g_result && in(g_result_box, x, y);
+        int k = place_at(x, y);
+        const wchar_t *one = k ? g_row[k - 1] : NULL;
+        // In a row, which file it is gets settled now too.
+        free(g_held);
+        g_held = one ? *one ? _wcsdup(one) : NULL : g_result ? _wcsdup(g_result) : NULL;
+        tap = in(g_button_box, x, y) || (one && !*one);
+        pic = !tap && !one && g_result && in(g_result_box, x, y);
         armed = tap || pic || (g_result && in(g_card_box, x, y));
         g_moving = !armed;
         corner = (POINT){ g_px, g_py };
@@ -955,7 +990,7 @@ static LRESULT CALLBACK on_message(HWND w, UINT m, WPARAM a, LPARAM b) {
         if (!(a & MK_LBUTTON)) return 0;
         if (g_moving) { lock(); g_px = corner.x + p.x - from.x; g_py = corner.y + p.y - from.y; unlock(); SetWindowPos(w, NULL, corner.x + p.x - from.x, corner.y + p.y - from.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
         // A hand that shakes a little while clicking is not dragging.
-        else if (armed && hypot(p.x - from.x, p.y - from.y) > 4 * g_scale) { armed = false; ReleaseCapture(); carry_out(); }
+        else if (armed && g_held && hypot(p.x - from.x, p.y - from.y) > 4 * g_scale) { armed = false; ReleaseCapture(); carry_out(); }
         return 0;
     }
     case WM_LBUTTONUP:
@@ -1009,7 +1044,14 @@ static DWORD WINAPI own_thread(void *ready) {
 
 static LRESULT tell(UINT what, const uint8_t *p, size_t n) { wchar_t *w = wide_path(p, n); LRESULT r = g_win ? SendMessageW(g_win, what, 0, (LPARAM)w) : -1; free(w); return r; }
 void mg_uncopy(void) { if (g_win) SendMessageW(g_win, TELL_UNCOPY, 0, 0); }
-int32_t mg_copy(const uint8_t *p, size_t n) { return (int32_t)tell(TELL_COPY, p, n); }
+int32_t mg_ours(void) { return g_win && GetClipboardOwner() == g_win; }
+int32_t mg_copy(const uint8_t *p, size_t n) {
+    uint8_t *q = malloc(n + 1);
+    for (size_t i = 0; i < n; i++) q[i] = p[i] ? p[i] : '\n';
+    int32_t r = (int32_t)tell(TELL_COPY, q, n);
+    free(q);
+    return r;
+}
 int32_t mg_trash(const uint8_t *p, size_t n) { return (int32_t)tell(TELL_TRASH, p, n); }
 int32_t mg_untrash(const uint8_t *p, size_t n) { return (int32_t)tell(TELL_UNTRASH, p, n); }
 // These may take a while, so nobody waits for them.

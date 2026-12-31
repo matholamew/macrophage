@@ -94,6 +94,10 @@ static int g_waited;                   // frames spent waiting for Blood's windo
 static Box g_cell_box, g_result_box, g_button_box, g_card_box;
 static float g_mx, g_my;               // the pointer in the window, in points
 static char *g_result;
+enum { ROW = 8 };
+static char *g_row[ROW];               // the finished pictures that hang side by side, and "" for "+5"
+static int g_row_n;
+static Box g_row_box;
 static uint64_t g_drag_since;          // a picture is being dragged in another app
 static _Atomic uint64_t g_hold_until;  // a hand is on the picture, or has just pulled it away
 static _Atomic bool g_reshape;         // the window's shape was changed behind listen_where's back
@@ -246,6 +250,8 @@ static void move_to(int x, int y) {
 }
 
 static bool in(Box b, float x, float y) { return x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h; }
+// Which place in the row this is, counting from 1.
+static int place_at(float x, float y) { return g_row_n && in(g_row_box, x, y) ? 1 + MIN(g_row_n - 1, (int)((x - g_row_box.x) / g_row_box.w * (float)g_row_n)) : 0; }
 
 // Empty parts of the window must not block what is under them. While a file is being dragged the
 // window listens everywhere, so that it can be dropped on a label.
@@ -441,7 +447,7 @@ static void draw(const uint8_t *frame, size_t fn, const uint8_t *params, size_t 
 // Bit 0: the pointer is on the cell, the result or its buttons. Bit 1: something is being dragged.
 // Above that: which button the pointer is on, counting from 1.
 int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t pn, const float *food, size_t n) {
-    if (fn < 16 || fn > 64 || pn > 256 || n < 20 || !g_win) return 0;
+    if (fn < 16 || fn > 64 || pn > 256 || n < 25 || !g_win) return 0;
     const float *f = (const float *)frame;
     int w = (int)f[0], h = (int)f[1];
     if (w != g_pw || h != g_ph) {
@@ -461,7 +467,8 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
     g_button_box = (Box){ food[10], food[11], food[12], food[13] };
     if (!g_result) card = (Box){ 0 };
     g_card_box = card;
-    int32_t row = 0;
+    g_row_box = (Box){ food[20], food[21], food[22], food[23] };
+    int32_t row = 0, nth = g_inside ? place_at(g_mx, g_my) : 0;
     if (g_inside && food[13] > 0 && in(g_button_box, g_mx, g_my)) row = 1 + (int32_t)((g_my - food[11]) / food[13] * food[15]) * (int32_t)food[14] + (int32_t)((g_mx - food[10]) / food[12] * food[14]);
     bool on = g_inside, down = g_over || g_moved, place = g_replace;
     uint64_t since = g_drag_since;
@@ -510,7 +517,8 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
     (void)!write(g_poke, &one, 8);
     if (getenv("MG_HOVER")) { on = true; row = atoi(getenv("MG_HOVER")); }
     if (getenv("MG_BUTTON")) down = true;
-    return (on ? 1 : 0) | (down ? 2 : 0) | row << 2;
+    if (getenv("MG_PLACE")) { on = true; nth = atoi(getenv("MG_PLACE")); }
+    return (on ? 1 : 0) | (down ? 2 : 0) | row << 2 | nth << 16;
 }
 
 void mg_front(uint64_t host) { (void)host; }
@@ -525,6 +533,17 @@ void mg_hide(void) {
     pthread_mutex_unlock(&g_mu);
 }
 
+void mg_row(const uint8_t *p, size_t n) {
+    pthread_mutex_lock(&g_mu);
+    while (g_row_n) free(g_row[--g_row_n]);
+    for (size_t at = 0; n && at <= n && g_row_n < ROW;) {
+        size_t end = at;
+        while (end < n && p[end]) end++;
+        g_row[g_row_n++] = text(p + at, end - at);
+        at = end + 1;
+    }
+    pthread_mutex_unlock(&g_mu);
+}
 void mg_result(const uint8_t *p, size_t n) { pthread_mutex_lock(&g_mu); free(g_result); g_result = n ? text(p, n) : NULL; pthread_mutex_unlock(&g_mu); }
 
 // ---- Files as other programs pass them on ----
@@ -580,7 +599,13 @@ static int each_file(xcb_get_property_reply_t *r, void (*each)(const char *, voi
 
 // The finished picture as a PNG too: hardly any app can paste a WebP.
 static Bytes g_stock, g_clip_png, g_clip_file;
-static char *g_clip_path;
+static char *g_clip_path;                 // one file, or several with line breaks between them
+int32_t mg_ours(void) {
+    xcb_get_selection_owner_reply_t *r = xcb_get_selection_owner_reply(g_x, xcb_get_selection_owner(g_x, g_atom[A_CLIPBOARD]), NULL);
+    bool ours = r && r->owner == g_win;
+    free(r);
+    return ours;
+}
 void mg_stock(uint32_t w, uint32_t h, const uint8_t *px, size_t n, const uint8_t *png, size_t m) {
     (void)w; (void)h; (void)px; (void)n;
     pthread_mutex_lock(&g_mu);
@@ -611,15 +636,20 @@ static Bytes read_file(const char *path) {
 }
 
 int32_t mg_copy(const uint8_t *p, size_t n) {
-    char *path = text(p, n);
-    Bytes file = read_file(path);
-    if (!file.n) { free(file.p); free(path); return -1; }
+    // Several at once go as files alone: that is what mail and messages paste them from.
+    bool several = memchr(p, 0, n) != NULL;
+    char *path = malloc(n + 1);
+    memcpy(path, p, n);
+    path[n] = 0;
+    for (size_t i = 0; i < n; i++) if (!path[i]) path[i] = '\n';
+    Bytes file = several ? (Bytes){ 0 } : read_file(path);
+    if (!several && !file.n) { free(file.p); free(path); return -1; }
     pthread_mutex_lock(&g_mu);
     free(g_clip_file.p); free(g_clip_path); free(g_clip_png.p);
     g_clip_file = file;
     g_clip_path = path;
-    g_clip_png = (Bytes){ malloc(g_stock.n + 1), g_stock.n };
-    if (g_stock.n) memcpy(g_clip_png.p, g_stock.p, g_stock.n);
+    g_clip_png = (Bytes){ malloc(g_stock.n + 1), several ? 0 : g_stock.n };
+    if (g_clip_png.n) memcpy(g_clip_png.p, g_stock.p, g_stock.n);
     pthread_mutex_unlock(&g_mu);
     order(strdup("copy"));
     return 0;
@@ -641,9 +671,15 @@ static void answer(xcb_selection_request_event_t *r, const char *dragged) {
         if (!drag) { list[n++] = g_atom[A_GNOME]; if (g_clip_png.n) list[n++] = g_atom[A_PNG]; if (own) list[n++] = own; }
         PUT(XCB_ATOM_ATOM, 32, n, list);
     } else if (r->target == g_atom[A_URIS] || (!drag && r->target == g_atom[A_GNOME])) {
-        char *u = to_uri(path), *all = r->target == g_atom[A_URIS] ? fmt("%s\r\n", u) : fmt("copy\n%s", u);
+        bool uris = r->target == g_atom[A_URIS];
+        char *names = strdup(path), *all = strdup(uris ? "" : "copy"), *rest = names;
+        for (char *one; (one = strsep(&rest, "\n"));) {
+            char *u = to_uri(one), *more = uris ? fmt("%s%s\r\n", all, u) : fmt("%s\n%s", all, u);
+            free(u); free(all);
+            all = more;
+        }
         PUT(r->target, 8, strlen(all), all);
-        free(u); free(all);
+        free(names); free(all);
     } else if (!drag && r->target == g_atom[A_PNG] && g_clip_png.n && g_clip_png.n < most) PUT(r->target, 8, g_clip_png.n, g_clip_png.p);
     else if (!drag && own && r->target == own && g_clip_file.n < most) PUT(r->target, 8, g_clip_file.n, g_clip_file.p);
     else done = false;
@@ -681,7 +717,7 @@ static bool offers_files(xcb_client_message_event_t *m) {
 }
 
 // The finished picture going out.
-static struct { bool armed, tap, pic, going, sure, dropped, hidden; int x, y; xcb_window_t to; uint32_t version; char *path; uint64_t since; } g_out;
+static struct { bool armed, tap, pic, going, sure, dropped, hidden; int x, y; xcb_window_t to; uint32_t version; char *held, *path; uint64_t since; } g_out;
 
 // Under Wayland the desktop lays an unseen window over each program that is not an X11 one, to take
 // files for it. When a drag comes to the same program as the one before, Ubuntu's desktop (mutter 50)
@@ -766,13 +802,13 @@ static void end_out(const char *how) {
     xcb_ungrab_pointer(g_x, XCB_CURRENT_TIME);
     g_out.going = g_out.dropped = g_out.armed = false;
     g_out.to = 0;
-    post(strdup(how));
+    post(!strcmp(how, "taken") && g_out.path ? fmt("taken %s", g_out.path) : strdup(how));
 }
 
 static void start_out(uint32_t t) {
     pthread_mutex_lock(&g_mu);
     free(g_out.path);
-    g_out.path = g_result ? strdup(g_result) : NULL;
+    g_out.path = g_out.held ? strdup(g_out.held) : NULL;
     pthread_mutex_unlock(&g_mu);
     g_out.armed = false;
     if (!g_out.path || access(g_out.path, R_OK)) { post(strdup("gone")); return; }
@@ -1096,7 +1132,12 @@ static void button_down(xcb_button_press_event_t *b) {
     pthread_mutex_lock(&g_mu);
     // The card grows under the pointer, so a quick hand may hold any part of it: all of it can be
     // dragged out, and a button counts only when it is let go without having moved.
-    bool tap = in(g_button_box, (float)x, (float)y), pic = g_result && in(g_result_box, (float)x, (float)y);
+    int k = place_at((float)x, (float)y);
+    const char *one = k ? g_row[k - 1] : NULL;
+    // In a row, which file it is gets settled now too.
+    free(g_out.held);
+    g_out.held = one ? *one ? strdup(one) : NULL : g_result ? strdup(g_result) : NULL;
+    bool tap = in(g_button_box, (float)x, (float)y) || (one && !*one), pic = !one && g_result && in(g_result_box, (float)x, (float)y);
     bool card = tap || pic || (g_result && in(g_card_box, (float)x, (float)y));
     g_moved = !card;
     pthread_mutex_unlock(&g_mu);
@@ -1122,7 +1163,7 @@ static void moved(xcb_motion_notify_event_t *m) {
     if (drag) { g_px += x - g_out.x; g_py += y - g_out.y; g_out.x = x; g_out.y = y; move_to(g_px, g_py); }
     pthread_mutex_unlock(&g_mu);
     // A hand that shakes a little while clicking is not dragging.
-    if (g_out.armed && hypot(x - g_out.x, y - g_out.y) > 4 * g_scale) start_out(m->time);
+    if (g_out.armed && g_out.held && hypot(x - g_out.x, y - g_out.y) > 4 * g_scale) start_out(m->time);
 }
 
 static void button_up(xcb_button_release_event_t *b) {
@@ -1176,6 +1217,7 @@ static void selection(xcb_selection_notify_event_t *s) {
         if (yes) { pthread_mutex_lock(&g_mu); g_drag_since = now_ms(); pthread_mutex_unlock(&g_mu); post(strdup("drag")); }
     } else {
         int n = each_file(r, dropped, NULL);
+        if (n) post(strdup("all"));
         if (g_source) tell(g_source, A_FINISHED, n > 0, n ? g_atom[A_COPY] : 0, 0, 0);
         set_over(false);
         if (!n) post(strdup("out"));

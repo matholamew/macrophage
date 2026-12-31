@@ -13,10 +13,10 @@ pub fn exit_from(home: At) -> At { At { x: home.x, y: home.y + 202.0 * inward(ho
 /// The finished picture, right against the cell. Under the pointer it grows and gets a dark card
 /// for its size and its buttons. All in points.
 @derive(Copy)
-pub struct Card { x: f32, y: f32, w: f32, h: f32, pic: At, half: f32, grid: At, wide: f32, cols: u64, rows: u64 }
+pub struct Card { x: f32, y: f32, w: f32, h: f32, pic: At, half: f32, grid: At, wide: f32, cols: u64, rows: u64, strip: At = At { x: 0.0, y: 0.0 } }
 pub const ROW: f32 = 28.0
-priv const PAD: f32 = 8.0
-priv const NOTE: f32 = 24.0
+pub const PAD: f32 = 8.0
+pub const NOTE: f32 = 24.0
 
 /// `w` and `h` are the picture's pixels. `out` goes from 0 to 1 as it leaves the drop, `near` from
 /// 0 to 1 while the pointer is on it. It only ever grows away from the cell, so the pointer stays on it.
@@ -94,8 +94,8 @@ pub struct Body {
 }
 
 priv fn ease(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
-priv fn mix(a: f32, b: f32, x: f32) -> f32 { a + (b - a) * x }
-priv fn between(a: At, b: At, x: f32) -> At { At { x: mix(a.x, b.x, x), y: mix(a.y, b.y, x) } }
+pub fn mix(a: f32, b: f32, x: f32) -> f32 { a + (b - a) * x }
+pub fn between(a: At, b: At, x: f32) -> At { At { x: mix(a.x, b.x, x), y: mix(a.y, b.y, x) } }
 pub fn gap(a: At, b: At) -> f32 { std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) }
 
 priv fn seconds(s: Step) -> f32 {

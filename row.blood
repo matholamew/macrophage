@@ -1,0 +1,312 @@
+/// Several pictures at once: they go in as one stack, and hang side by side when they are done. The one
+/// that is pointed at is always in `App.last` and `App.result`, like a picture on its own.
+namespace macrophage
+
+/// A finished picture in the row. `big` is what the card shows, `tile` what hangs in the row.
+struct Hung { job: Job, done: Done, big: Option<image.Image> = .None, tile: Option<image.Image> = .None }
+
+/// A file that came to nothing.
+pub struct Lost { name: str, why: str }
+
+/// A dropped file. The computer names them one by one, and says "all" after the last.
+struct Drop { path: str, spot: At }
+
+/// The row shows this many. The rest are one spot with "+5" on it.
+pub const SHOWN: u64 = 3
+pub const TILE_W: f32 = 102.5
+pub const TILE_H: f32 = 64.0
+pub const PITCH: f32 = 108.5
+priv const TILE_PX: u32 = 205
+priv const TILE_PY: u32 = 128
+
+/// How many places a row of `n` pictures has.
+pub fn places(n: u64) -> u64 { std.num.min<u64>(n, SHOWN + 1) }
+
+/// Like `card`, with a row of `n` pictures against the cell. The row stays where it is while the card
+/// grows away from it. `w` and `h` are the pixels of the picture that is pointed at.
+pub fn row_card(home: At, w: f32, h: f32, out: f32, near: f32, cols: u64, rows: u64, n: u64) -> Card {
+    let foot = NOTE + rows.to_f32() * ROW
+    let ratio = std.f32.max(w, 1.0) / std.f32.max(h, 1.0)
+    let pw = std.f32.min(w, std.f32.min(W - 32.0, (272.0 - TILE_H - foot) * ratio))
+    let ph = pw / ratio
+    let cw = mix(places(n).to_f32() * PITCH - (PITCH - TILE_W) + 2.0 * PAD, W - 16.0, near)
+    let bar = TILE_H + 2.0 * PAD
+    let ch = bar + (PAD + ph + foot) * near
+    let x = if home.x < W / 2.0 { 8.0 } else { W - 8.0 - cw }
+    let down = home.y < H / 2.0
+    let y = if down { home.y + 106.0 } else { home.y - 106.0 - ch }
+    let top = if down { y + bar } else { y + PAD }
+    let e = exit_from(home)
+    let small = SMALL * 0.8
+    let left = if home.x < W / 2.0 { x + PAD } else { W - 8.0 - PAD - (places(n).to_f32() * PITCH - (PITCH - TILE_W)) }
+    Card {
+        x: mix(e.x - small, x, out), y: mix(e.y - small, y, out), w: mix(small * 2.0, cw, out), h: mix(small * 2.0, ch, out),
+        pic: At { x: x + cw / 2.0, y: top + ph * near / 2.0 }, half: std.f32.max(pw, ph) / 2.0 * near,
+        grid: At { x: x + PAD, y: top + ph * near + NOTE }, wide: cw - 2.0 * PAD, cols, rows,
+        strip: At { x: left, y: if down { y + PAD } else { y + ch - PAD - TILE_H } },
+    }
+}
+
+/// Whether there is more than one finished picture on show.
+pub fn App.several(a: App) -> bool { a.row.len() > 1 }
+
+/// How many of them are to be seen as pictures, and which one is the first.
+pub fn App.first_shown(a: App) -> u64 { a.row.len() - std.num.min<u64>(a.row.len(), SHOWN) }
+
+/// The picture on show as it is now goes back into its place in the row.
+fn App.keep(mut a: App) {
+    if a.at >= a.row.len() { return }
+    let j = if a.last is .Some(j) { j.again(j.recipe, j.spot) } else { return }
+    let d = if a.result is .Some(d) { d.clone() } else { return }
+    // Marked up, so it looks different now.
+    if d.path != a.row[a.at].done.path || j.rounds.len() != a.row[a.at].job.rounds.len() || d.now != a.row[a.at].done.now { a.row[a.at].big = .None; a.row[a.at].tile = .None }
+    a.row[a.at].job = move j
+    a.row[a.at].done = move d
+}
+
+/// Picture `i` of the row becomes the one on show.
+fn App.focus(mut a: App, i: u64) {
+    if i >= a.row.len() { return }
+    a.at = i
+    let r = a.row[i].job.recipe
+    let s = a.row[i].job.spot
+    a.last = .Some(a.row[i].job.again(r, s))
+    a.result = .Some(a.row[i].done.clone())
+}
+
+/// The picture on show leaves the row, and the newest of the others takes its place. False when there
+/// are no others.
+fn App.leave_row(mut a: App) -> bool {
+    if a.row.len() < 2 { return false }
+    try { let _ = a.row.remove(a.at)? } catch { _ => return false }
+    a.focus(a.row.len() - 1)
+    a.buttons = .Away
+    true
+}
+
+/// The files of the whole row, with nothing between them but a zero.
+fn App.row_files(a: App) -> str {
+    let out = ""
+    for i in 0..a.row.len() { out = if i == 0 { a.row[i].done.path.clone() } else { "$out\0${a.row[i].done.path}" } }
+    out
+}
+
+/// The files of the places in the row, for the part that lets them be dragged away. "+5" has none.
+fn App.place_files(a: App) -> str {
+    let out = ""
+    for i in a.first_shown()..a.row.len() { out = "$out${if out == "" { "" } else { "\0" }}${a.row[i].done.path}" }
+    if a.row.len() > SHOWN { "$out\0" } else { out }
+}
+
+/// Everything in the row goes on the clipboard, also what hides behind "+5".
+fn App.copy_row(mut a: App) needs { Cell } {
+    if a.row.len() == 1 { a.copy_one(a.row[0].done.path.clone()); return }
+    a.wanted = ""
+    a.together = Cell.copy(std.bytes.of_str(a.row_files()).view_of()) == 0
+}
+
+/// Puts one picture on the clipboard. Hardly any app can paste a WebP, so the whole picture has to be
+/// there too, and out of a row that has to be fetched first.
+fn App.copy_one(mut a: App, path: str) -> bool needs { Cell } {
+    a.together = false
+    if on_mac() || a.stocked == path { a.wanted = ""; return Cell.copy(std.bytes.of_str(path).view_of()) == 0 }
+    a.wanted = path.clone()
+    a.wanted_sent = false
+    false
+}
+
+/// The whole picture is there.
+fn App.fetched(mut a: App, p: Print) needs { Cell } {
+    if p.path != a.wanted { return }
+    a.wanted = ""
+    if p.img.w == 0 { return }
+    Cell.stock(p.img.w, p.img.h, p.img.pixels.view_of(), p.png.view_of())
+    a.stocked = p.path.clone()
+    if Cell.copy(std.bytes.of_str(p.path).view_of()) == 0 && a.buttons == .First { if a.result is .Some(d) { if d.path == p.path { a.buttons = .Copied } } }
+}
+
+/// The small pictures of one in the row are there.
+fn App.hung_up(mut a: App, move p: Print) {
+    a.fetching = ""
+    for i in 0..a.row.len() {
+        if a.row[i].done.path != p.path { continue }
+        a.row[i].tile = .Some(tile_of(p.img))
+        a.row[i].big = .Some(move p.img)
+        return
+    }
+}
+
+/// The middle of a picture, as large as its place in the row.
+fn tile_of(p: image.Image) -> image.Image {
+    let out = std.Vec.filled<u8>(TILE_PX.to_u64() * TILE_PY.to_u64() * 4, 0)
+    let (w, h) = (p.w.to_f32(), p.h.to_f32())
+    let k = std.f32.min(w / TILE_PX.to_f32(), h / TILE_PY.to_f32())
+    let (left, top) = ((w - TILE_PX.to_f32() * k) / 2.0, (h - TILE_PY.to_f32() * k) / 2.0)
+    // Every point is the middle of the square of the picture that it stands for.
+    let n = std.num.max<u64>(1, std.f32.ceil(k).to_u64())
+    for y in 0..TILE_PY.to_u64() { for x in 0..TILE_PX.to_u64() {
+        let sum: [u64; 4] = [0, 0, 0, 0]
+        for v in 0..n { for u in 0..n {
+            let sx = std.num.min<u64>((left + (x.to_f32() + (u.to_f32() + 0.5) / n.to_f32()) * k).to_u64(), p.w.to_u64() - 1)
+            let sy = std.num.min<u64>((top + (y.to_f32() + (v.to_f32() + 0.5) / n.to_f32()) * k).to_u64(), p.h.to_u64() - 1)
+            let s = (sy * p.w.to_u64() + sx) * 4
+            for c in 0..4u64 { sum[c] = sum[c] + p.pixels[s + c].to_u64() }
+        } }
+        let t = (y * TILE_PX.to_u64() + x) * 4
+        for c in 0..4u64 { out[t + c] = (sum[c] / (n * n)).to_u8() }
+    } }
+    image.Image { w: TILE_PX, h: TILE_PY, pixels: move out }
+}
+
+/// A stack of up to three pictures, the last on top, in a square as large as `side`.
+pub fn fan(pics: Vec<image.Image>, side: u32) -> image.Image {
+    let n = side.to_u64()
+    let out = std.Vec.filled<u8>(n * n * 4, 0)
+    for i in 0..pics.len() {
+        // Counting from the top one: straight, then leaning to the left, then to the right.
+        let deep = pics.len() - 1 - i
+        let turn: f32 = if deep == 0 { 0.0 } else if deep % 2 == 1 { -0.15 } else { 0.13 }
+        lay_down(mut out, n, pics[i], turn, side.to_f32() * 0.4)
+    }
+    image.Image { w: side, h: side, pixels: move out }
+}
+
+/// Lays one picture with a thin white edge in the middle of the square, turned a little. `half` is half its longer side.
+priv fn lay_down(mut out: Vec<u8>, n: u64, p: image.Image, turn: f32, half: f32) {
+    let (w, h) = (p.w.to_f32(), p.h.to_f32())
+    let k = 2.0 * half / std.f32.max(w, h)
+    let (hw, hh, edge) = (w * k / 2.0, h * k / 2.0, half * 0.045)
+    let (c, s) = (std.f32.cos(turn), std.f32.sin(turn))
+    let mid = n.to_f32() / 2.0
+    for y in 0..n { for x in 0..n {
+        let (dx, dy) = (x.to_f32() + 0.5 - mid, y.to_f32() + 0.5 - mid)
+        let (u, v) = (dx * c + dy * s, dy * c - dx * s)
+        // How far inside the edge: it fades over one point, so that it is not jagged.
+        let inside = std.f32.min(1.0, std.f32.min(hw + edge - std.f32.abs(u), hh + edge - std.f32.abs(v)))
+        if inside <= 0.0 { continue }
+        let t = (y * n + x) * 4
+        let on = std.f32.abs(u) < hw && std.f32.abs(v) < hh
+        let sx = std.num.min<u64>(((u + hw) / k).to_u64(), p.w.to_u64() - 1)
+        let sy = std.num.min<u64>(((v + hh) / k).to_u64(), p.h.to_u64() - 1)
+        let q = (sy * p.w.to_u64() + sx) * 4
+        let cover = inside * (if on { p.pixels[q + 3].to_f32() / 255.0 } else { 1.0 })
+        let had = out[t + 3].to_f32() / 255.0
+        let all = cover + had * (1.0 - cover)
+        if all <= 0.0 { continue }
+        for i in 0..3u64 {
+            let mine = if on { p.pixels[q + i].to_f32() } else { 242.0 }
+            out[t + i] = ((mine * cover + out[t + i].to_f32() * had * (1.0 - cover)) / all).to_u8()
+        }
+        out[t + 3] = (all * 255.0).to_u8()
+    } }
+}
+
+/// What to say about the files of one drop that came to nothing. There is one line for it.
+pub fn lost_words(lost: Vec<Lost>) -> str {
+    if lost.len() == 0 { return "" }
+    let same = true
+    for l in lost { if l.why != lost[0].why { same = false } }
+    if same && lost[0].why != UNREADABLE { return lost[0].why.clone() }
+    if lost.len() == 1 { "${short(lost[0].name)} can't be read" } else { "${lost.len()} pictures can't be read" }
+}
+
+/// Everything that was dropped at once goes in at once.
+fn App.dropped(mut a: App) needs { std.sys.Clock } {
+    a.body.scent = .None
+    if a.drops.len() == 0 { return }
+    let spot = a.drops[0].spot
+    let k = if a.eating is .None { pick(spot, a.body.home, a.book.list.len(), a.book.cur) } else { a.book.cur }
+    if a.drops.len() > 1 { a.stacks += 1 }
+    let stack = if a.drops.len() > 1 { a.stacks } else { 0 }
+    for i in 0..a.drops.len() { let path = a.drops[i].path.clone(); a.order(path, k, spot, false, folder_of(path), stack) }
+    a.drops = []
+}
+
+/// The rest of a meal out of the queue: everything that came with its first file.
+fn App.whole_stack(mut a: App, move first: Job) -> Vec<Job> {
+    let stack = first.stack
+    let out: Vec<Job> = [move first]
+    while stack != 0 && a.queue.len() > 0 && a.queue[0].stack == stack { try { out.push(a.queue.remove(0)?) } catch { _ => break } }
+    if out.len() > 1 { for i in 0..out.len() { out[i].many = true } }
+    out
+}
+
+/// The last three files of the meal, for the picture of the stack.
+fn App.fan_job(a: App) -> Job {
+    let n = a.batch.len()
+    let j = a.batch[n - 1].again(a.batch[n - 1].recipe, a.batch[n - 1].spot)
+    j.path = ""
+    for i in (n - std.num.min<u64>(n, 3))..n { j.path = if j.path == "" { a.batch[i].path.clone() } else { "${j.path}\0${a.batch[i].path}" } }
+    j.task = .Fan
+    j
+}
+
+/// One file of a meal that ends in a row is finished. The last one ends the meal.
+fn App.hang_up(mut a: App, move d: Done, move j: Job) needs { Cell } {
+    if d.why != "" { a.lost.push(Lost { name: stem(base(j.path)), why: d.why.clone() }) } else {
+        a.hunt.own(base(d.path))
+        if d.grown { a.bigger += 1 }
+        if j.old != "" && j.old != d.path { let _ = Cell.trash(std.bytes.of_str(j.old).view_of()) }
+        if j.path != d.path { a.put_away(j) }
+        j.old = ""
+        if j.rounds.len() == 0 { j.first = .Some(d.clone()) }
+        a.row.push(Hung { job: move j, done: move d })
+    }
+    if a.eaten < a.batch.len() { return }
+    a.note = lost_words(a.lost)
+    if a.lost.len() == a.batch.len() { a.outcome = .Some(false); return }
+    if a.note == "" && a.bigger > 0 { a.note = "${a.bigger} came out bigger than before" }
+    a.outcome = .Some(true)
+    a.focus(a.row.len() - 1)
+    if a.prefs.copy { a.copy_row() }
+}
+
+/// Keeps the parts outside of Blood up to date about the row: once for every frame.
+fn App.tend_row(mut a: App, resting: bool) needs { Cell } {
+    let files = if resting && a.several() { a.place_files() } else { "" }
+    if files != a.hung { Cell.row(std.bytes.of_str(files).view_of()); a.hung = files }
+    if !resting || a.at >= a.row.len() { return }
+    let path = a.row[a.at].done.path.clone()
+    if a.grabbed != path { a.grab(path) }
+    if a.lit != path { if a.row[a.at].big is .Some(p) { Cell.pixels(2, p.w, p.h, p.pixels.view_of()); a.lit = path } }
+}
+
+/// The next picture of the row that still has to be fetched, or nothing.
+fn App.missing(a: App) -> str {
+    if a.fetching != "" || a.eating is .Some(_) { return "" }
+    for i in a.first_shown()..a.row.len() { if a.row[i].tile is .None { return a.row[i].done.path.clone() } }
+    ""
+}
+
+/// Work for the row, for the one who opens files.
+fn App.fetch(a: App, path: str, task: Task) -> Job { Job { path: path.clone(), into: "", name: "", recipe: a.book.list[a.book.cur], spot: HOME, shot: false, task } }
+
+/// The worker's side of it: the picture of the stack, first with what is on top.
+fn stack_up(paths: str, prints: std.sync.Channel<Print>) needs { std.sys.Fs, Codec } {
+    let all = paths.split("\0")
+    let pics: Vec<image.Image> = []
+    let i = all.len()
+    while i > 0 {
+        i -= 1
+        if thumb(all[i], 256) is .Some(p) { try { pics.insert(0, move p)? } catch { _ => return } }
+        if pics.len() == 0 || (i > 0 && i + 1 < all.len()) { continue }
+        let f = fan(pics, 320)
+        if i == 0 { let _ = prints.try_send(Print { slot: 2, img: f.clone(), png: [] }) }
+        let _ = prints.try_send(Print { slot: 1, img: move f, png: [] })
+    }
+}
+
+/// And the pictures for the row or the clipboard. There is always an answer, or the row would wait for good.
+fn show_up(j: Job, prints: std.sync.Channel<Print>) needs { std.sys.Fs, Codec } {
+    let slot = if j.task == .Show { 5 } else { 6 }
+    let p = try {
+        let raw = std.sys.Fs.read(j.path)?
+        let whole = open_photo(raw.view_of())?
+        if j.task == .Show { Print { slot, img: within(move whole.img, 1024)?, png: [], path: j.path.clone() } }
+        else {
+            let png: Vec<u8> = if on_windows() { [] } else if j.path.ends_with(".png") { move raw } else { image.png_encode(whole.img)? }
+            Print { slot, img: move whole.img, png: move png, path: j.path.clone() }
+        }
+    } catch { _ => Print { slot, img: image.Image { w: 0, h: 0, pixels: [] }, png: [], path: j.path.clone() } }
+    let _ = prints.try_send(move p)
+}

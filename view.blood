@@ -93,7 +93,11 @@ pub fn cell_view(a: App, mut v: ui.View<Msg>) {
         if a.body.scent is .Some(at) {
             let k = pick(at, a.body.home, a.book.list.len(), a.book.cur)
             for i in 0..a.book.list.len() { slip(mut v, "pick$i", a.book.list[i].label(), label_at(a.body.home, i), i == k) }
-        } else if a.note != "" { slip(mut v, "note", a.note, At { x: a.body.home.x, y: H - a.body.home.y - 26.0 }, false) }
+        } else if a.note != "" {
+            // Under the row there is one line, which makes way for the card.
+            let off = if a.row.len() == 0 { H - 2.0 * a.body.home.y - 26.0 } else if a.body.home.y < H / 2.0 { 208.0 } else { -208.0 }
+            if (a.row.len() == 0 || a.near <= 0.0) && !(a.eating is .Some(_) && a.batch.len() > 1) { slip(mut v, "note", a.note, At { x: a.body.home.x, y: a.body.home.y + off }, false) }
+        }
         result_card(a, mut v)
         // Changes every frame, so that Blood draws one and the cell keeps moving.
         v.rect("beat", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFFFFFF, 0.002 + 0.002 * std.f32.sin(a.clock * 9.0))) }) })
@@ -108,6 +112,7 @@ priv fn result_card(a: App, mut v: ui.View<Msg>) {
     v.col("card", spot(c.x, c.y)) { mut v =>
         v.rect("paper", ui.Box { w: .Fixed { pt: c.w }, h: .Fixed { pt: c.h }, style: v.style(ui.Style { bg: .Some(rgb(PAPER)), border: .Some(rgb(EDGE)), border_w: 1.0, radius: 3.0, shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: 0.45 }) })
     }
+    if a.several() { hanging(a, c, mut v) }
     if a.near <= 0.6 { return }
     v.col("note", spot(c.grid.x, c.grid.y - 20.0)) { mut v => words(mut v, "t", a.sizes(), c.wide, 12.0, if a.buttons == .Grown { TYPE_BOLD } else { TYPE }, if a.buttons == .Grown { WHITE } else { GREY }) }
     let words = a.button_words()
@@ -130,6 +135,41 @@ priv fn result_card(a: App, mut v: ui.View<Msg>) {
             v.stack("s", ui.Box.fixed(each, ROW)) { mut v =>
                 if on { ink_block(mut v, "ink", words[i], each, ROW - 2.0, RED) }
                 v.row("in", ui.Box { w: .Fixed { pt: each }, h: .Fixed { pt: ROW - 2.0 }, align: .Center }) { mut v => words_in(mut v, words[i], each, on) }
+            }
+        }
+    }
+}
+
+/// The row: the newest three, and how many more there are. They come out of the drop in one heap.
+priv fn hanging(a: App, c: Card, mut v: ui.View<Msg>) {
+    let e = exit_from(a.body.home)
+    let out = a.hang * a.hang * (3.0 - 2.0 * a.hang)
+    let first = a.first_shown()
+    for i in 0..places(a.row.len()) {
+        let to = At { x: c.strip.x + i.to_f32() * PITCH, y: c.strip.y }
+        let k = mix(0.6, 1.0, out)
+        let (w, h) = (TILE_W * k, TILE_H * k)
+        let at = between(At { x: e.x - w / 2.0, y: e.y - h / 2.0 }, to, out)
+        let on = a.near > 0.0 && first + i == a.at
+        if i == SHOWN {
+            if a.hang < 1.0 { continue }
+            let more = "+${a.row.len() - SHOWN}"
+            let hot = a.place > SHOWN
+            v.col("more", spot(to.x, to.y)) { mut v =>
+                v.stack("s", ui.Box.fixed(w, h)) { mut v =>
+                    ink_block(mut v, if hot { "hot" } else { "ink" }, more, w, h, if hot { RED } else { RULE })
+                    v.row("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center }) { mut v => words(mut v, "t", more, w, 20.0, TYPE_BOLD, if hot { PAPER } else { WHITE }) }
+                }
+            }
+            continue
+        }
+        v.col("tile$i", spot(at.x, at.y)) { mut v =>
+            v.stack("s", ui.Box.fixed(w, h)) { mut v =>
+                v.rect("back", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(rgb(RULE)) }) })
+                if i < a.tiles.len() && i < a.tiled.len() { if a.tiled[i] != "" { v.image("p", ui.Size { w, h }, a.tiles[i]) } }
+                // The others step back while one is on show.
+                if a.near > 0.0 && !on { v.rect("dim", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(PAPER, 0.55 * a.near)) }) }) }
+                v.rect("edge", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(CLEAR), border: .Some(rgb(if on { RED } else { EDGE })), border_w: if on { 2.0 } else { 1.0 } }) })
             }
         }
     }
@@ -399,7 +439,7 @@ priv fn saving(a: App, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn short(s: str) -> str { if s.len() > 22 { "${s[0..s.floor_char_boundary(20)]}..." } else { s.clone() } }
+pub fn short(s: str) -> str { if s.len() > 22 { "${s[0..s.floor_char_boundary(20)]}..." } else { s.clone() } }
 
 priv const CORNERS: [str; 4] = ["bottom left", "bottom right", "top left", "top right"]
 

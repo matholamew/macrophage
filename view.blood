@@ -327,14 +327,14 @@ priv fn converting(b: Book, sure: bool, mut v: ui.View<Msg>) {
 
 /// What the cell comes out for.
 priv fn catching(p: Prefs, mut v: ui.View<Msg>) {
-    setting(mut v, "auto", "new screenshots", if p.auto { "eaten as soon as you take them." } else { "left alone. you can still drag pictures in." }) { mut v =>
+    setting(mut v, "auto", "new screenshots", if p.auto { "shrunk and converted as soon as you take them." } else { "left alone. you can still drag pictures in." }) { mut v =>
         let q = p
         q.auto = true
         choice(mut v, "on", "catch", p.auto, .Choose(q))
         q.auto = false
         choice(mut v, "off", "ignore", !p.auto, .Choose(q))
     }
-    setting(mut v, "skip", "skip small ones", if p.skip == 0 { "every screenshot is eaten, whatever its size." } else { "screenshots under ${p.skip} kb are left alone." }) { mut v =>
+    setting(mut v, "skip", "skip small ones", if p.skip == 0 { "every screenshot is shrunk and converted, whatever its size." } else { "screenshots under ${p.skip} kb are left alone." }) { mut v =>
         for s in [0u64, 50, 100, 250] {
             let q = p
             q.skip = s

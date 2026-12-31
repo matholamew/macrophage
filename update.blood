@@ -134,8 +134,15 @@ priv fn word_in(path: str) -> str needs { std.sys.Fs } { try { std.sys.Fs.read_t
 
 priv fn note_in(path: str, text: str) needs { std.sys.Fs } { try { std.sys.Fs.write(path, std.bytes.of_str(text))? } catch { _ => () } }
 
-/// The version that could not be put in place here. It is not tried again.
+/// The version that twice could not be put in place here. It is not tried again.
 pub fn refused(dir: str) -> str needs { std.sys.Fs } { word_in("$dir/refused.txt") }
+
+/// Gives up on a version the second time it fails. The first time may have been bad luck, such as the
+/// computer shutting down or Macrophage being opened again while the new version was starting.
+priv fn refuse(dir: str, version: str) needs { std.sys.Fs } {
+    let once = "$dir/failed.txt"
+    note_in(if word_in(once) == version { "$dir/refused.txt" } else { once }, version)
+}
 
 /// `curl` and `tar` come with every Mac and Windows, and the Ubuntu package asks for them.
 priv fn tool(at: Seat, name: str) -> str { "${at.tools}$name${if on_windows() { ".exe" } else { "" }}" }
@@ -200,7 +207,7 @@ priv fn get(from: Source, at: Seat, dir: str, asks: std.sync.Channel<u8>, news: 
     if runs(tool(at, "tar"), ["-xf", pack, "-C", "${at.work}/new"], 300, asks) is .None { return .Failed }
     // Whether it runs on this computer at all, and is what the list says it is.
     if (runs(program_in(at.work), ["--version"], 60, asks) ?? "") != o.version {
-        if !asks.is_closed() { note_in("$dir/refused.txt", o.version) }
+        if !asks.is_closed() { refuse(dir, o.version) }
         return .Nothing
     }
     .Ready(o.version)
@@ -265,7 +272,7 @@ pub fn take_over(at: Seat, dir: str, version: str, args: Vec<str>) -> u8 needs {
         moves = plan(at, version)?
         swap(moves)
     } catch { _ => false }
-    if !ok { note_in("$dir/refused.txt", version); let _ = begin(at.unit, at.exe, args, "", version); return 1 }
+    if !ok { refuse(dir, version); let _ = begin(at.unit, at.exe, args, "", version); return 1 }
     let mark = "$dir/started.txt"
     note_in(mark, "")
     if begin(at.unit, next, args, mark, version) {
@@ -273,7 +280,7 @@ pub fn take_over(at: Seat, dir: str, version: str, args: Vec<str>) -> u8 needs {
         return 0
     }
     back(moves, moves.len())
-    note_in("$dir/refused.txt", version)
+    refuse(dir, version)
     let _ = begin(at.unit, at.exe, args, "", version)
     1
 }

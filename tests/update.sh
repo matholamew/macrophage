@@ -121,10 +121,10 @@ if [ $os = windows ]; then
     [ -f "$t/broken" ] || cp "$t/broken.exe" "$t/broken"
 else printf '#!/bin/sh\n[ "$1" = --version ] && echo 78.0.0 && exit 0\nexit 1\n' > "$t/broken"; fi
 release 78.0.0 "$t/broken"
-# The Mac waits its full minute here.
-check "a version that does not start is given up" 'wait_for 100 "[ \"\$(cat $run/refused.txt 2>/dev/null)\" = 78.0.0 ]"'
+# It gets a second try, and the Mac waits its full minute each time.
+check "a version that does not start is given up" 'wait_for 200 "[ \"\$(cat $run/refused.txt 2>/dev/null)\" = 78.0.0 ]"'
 check "and the one before is back" 'wait_for 20 "running $next" && [ "$(now)" = 77.0.0 ]'
-n=$(grep -c "v78.0.0" "$t/web.log"); sleep 7
+n=$(grep -c "v78.0.0" "$t/web.log"); check "after a second try" '[ "$n" -eq 2 ]'; sleep 7
 check "it is not fetched again" '[ "$n" -gt 0 ] && [ "$(grep -c v78.0.0 "$t/web.log")" = "$n" ]'
 [ $bad = 0 ] || { echo "---- log"; cat "$t/log"; tail -30 "$t/web.log"; ls -R "$t/place" "$t/Applications" "$t/home" "$run" 2>/dev/null | grep -v '^$' | head -60; all; }
 exit $bad

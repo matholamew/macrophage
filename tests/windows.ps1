@@ -26,9 +26,12 @@ public static class Desk {
       var c = new StringBuilder(200); var t = new StringBuilder(200); GetClassName(h, c, 200); GetWindowText(h, t, 200);
       var w = new W { H = h, Class = c.ToString(), Title = t.ToString(), Shown = IsWindowVisible(h) }; GetWindowRect(h, out w.At); all.Add(w); } return true; }, IntPtr.Zero);
     return all.ToArray(); }
-  public static void Shoot(string to) { var s = Screen.PrimaryScreen.Bounds; using (var b = new Bitmap(s.Width, s.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, s.Size); b.Save(to); } }
+  // Windows Forms remembers the first size it saw
+  [DllImport("user32")] static extern int GetSystemMetrics(int n);
+  static Rectangle Whole() { return new Rectangle(0, 0, GetSystemMetrics(0), GetSystemMetrics(1)); }
+  public static void Shoot(string to) { var s = Whole(); using (var b = new Bitmap(s.Width, s.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, s.Size); b.Save(to); } }
   // Real input: injected moves, so that windows get their messages.
-  public static void Move(int x, int y) { var s = Screen.PrimaryScreen.Bounds; mouse_event(0x8001, (int)(((long)x * 65536 + s.Width / 2) / s.Width) + 1, (int)(((long)y * 65536 + s.Height / 2) / s.Height) + 1, 0, IntPtr.Zero); }
+  public static void Move(int x, int y) { var s = Whole(); mouse_event(0x8001, (int)(((long)x * 65536 + s.Width / 2) / s.Width) + 1, (int)(((long)y * 65536 + s.Height / 2) / s.Height) + 1, 0, IntPtr.Zero); }
   public static void Down() { mouse_event(2, 0, 0, 0, IntPtr.Zero); }
   public static void Up() { mouse_event(4, 0, 0, 0, IntPtr.Zero); }
   public static void Glide(int x, int y, int x2, int y2) { for (int i = 1; i <= 20; i++) { Move(x + (x2 - x) * i / 20, y + (y2 - y) * i / 20); Thread.Sleep(30); } }
@@ -279,7 +282,9 @@ public static class Big {
   [DllImport("user32")] static extern bool SystemParametersInfo(uint a, int b, IntPtr c, uint f);
   [DllImport("user32")] static extern IntPtr MonitorFromPoint(long p, uint f);
   [DllImport("shcore")] static extern int GetDpiForMonitor(IntPtr m, int t, out uint x, out uint y);
-  public static uint Dpi() { uint x, y; GetDpiForMonitor(MonitorFromPoint(0, 1), 0, out x, out y); return x; }
+  // This script says it does not know about scaling, so ask as something that does
+  [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  public static uint Dpi() { SetThreadDpiAwarenessContext((IntPtr)(-4)); uint x, y; GetDpiForMonitor(MonitorFromPoint(0, 1), 0, out x, out y); return x; }
   public static string Go(uint w, uint h, int steps) {
     var m = new Mode(); m.Size = (ushort)Marshal.SizeOf(typeof(Mode)); EnumDisplaySettings(null, -1, ref m);
     m.W = w; m.H = h; m.Fields = 0x180000; int r = ChangeDisplaySettings(ref m, 0);
@@ -287,7 +292,7 @@ public static class Big {
     EnumDisplaySettings(null, -1, ref m); return r + " " + k + ", now " + m.W + "x" + m.H + " at " + Dpi() + " dpi"; }
 }
 "@
-"      larger: $([Big]::Go(1920, 1080, 2))"
+$null = [Big]::Dpi(); "      larger: $([Big]::Go(1920, 1080, 2))"
 $dpi = [Big]::Dpi()
 if ($dpi -gt 96) {
     $s = $dpi / 96

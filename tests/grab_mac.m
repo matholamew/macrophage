@@ -1,4 +1,5 @@
-// Presses on the finished picture while its card is still growing. Shows no window.
+// Presses on the finished picture while its card is still growing, and on several that hang side by side.
+// Shows no window, but puts something on the clipboard.
 // clang -fobjc-arc -framework Cocoa -framework Metal -framework QuartzCore -framework Carbon -framework ImageIO -framework ServiceManagement -Wl,-undefined,dynamic_lookup tests/grab_mac.m -o /tmp/grab && /tmp/grab
 #include "../cell_mac.m"
 
@@ -70,6 +71,28 @@ int main(void) {
 
         [t mouseDown:at(NSEventTypeLeftMouseDown, 100, 100)];
         check("the cell itself still moves", 1, 0, @"");
+
+        // Three places: the file, one that is gone, and "+5".
+        NSString *lost = @"/nowhere/b.png";
+        NSMutableData *row = [NSMutableData dataWithData:[path dataUsingEncoding:NSUTF8StringEncoding]];
+        [row appendBytes:"\0" length:1]; [row appendData:[lost dataUsingEncoding:NSUTF8StringEncoding]];
+        int32_t copied = mg_copy(row.bytes, row.length);
+        NSArray<NSURL *> *there = files_on(NSPasteboard.generalPasteboard);
+        bool all = copied == 0 && there.count == 2 && [there[0].path.lastPathComponent isEqual:@"grab-test.txt"] && [there[1].path isEqual:lost] && mg_ours();
+        printf("%s  several files are copied at once\n", all ? "ok  " : "FAIL"); g_bad += !all;
+        [row appendBytes:"\0" length:1]; mg_row(row.bytes, row.length);
+        t.card = NSMakeRect(8, 200, 284, 100); t.result = t.buttons = NSZeroRect; t.strip = NSMakeRect(0, 210, 300, 64);
+        g_result = lost;
+        [t mouseDown:at(NSEventTypeLeftMouseDown, 50, 240)]; [t mouseDragged:at(NSEventTypeLeftMouseDragged, 150, 240)];
+        check("a drag takes the one it began on, not the one on show", 0, 1, @"");
+        [t mouseDown:at(NSEventTypeLeftMouseDown, 150, 240)]; [t mouseUp:at(NSEventTypeLeftMouseUp, 150, 240)];
+        check("a click on one in the row does nothing", 0, 0, @"");
+        [t mouseDown:at(NSEventTypeLeftMouseDown, 150, 240)]; [t mouseDragged:at(NSEventTypeLeftMouseDragged, 180, 240)];
+        check("one that is gone can't be dragged", 0, 0, @"gone");
+        [t mouseDown:at(NSEventTypeLeftMouseDown, 250, 240)]; [t mouseDragged:at(NSEventTypeLeftMouseDragged, 280, 240)];
+        check("the rest can't be dragged", 0, 0, @"");
+        [t mouseDown:at(NSEventTypeLeftMouseDown, 250, 240)]; [t mouseUp:at(NSEventTypeLeftMouseUp, 250, 240)];
+        check("but it can be clicked", 0, 0, @"tap");
 
         [NSFileManager.defaultManager removeItemAtPath:path error:nil];
     }

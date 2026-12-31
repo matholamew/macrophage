@@ -1,7 +1,10 @@
 # macrophage
 
-A white blood cell that lives in the menu bar or tray of your Mac, Windows or Ubuntu computer and eats pictures. Take a screenshot, or drag a
-picture onto the cell, and it gives back a smaller one in the format you chose.
+A white blood cell that shrinks and converts your screenshots and pictures. It lives in the menu bar or tray of your Mac,
+Windows or Ubuntu computer. Take a screenshot, or drag a picture onto the cell, and it gives back a smaller one in the
+format you chose.
+
+**Website: [macrophage.app](https://macrophage.app)**
 
 **Written in [Blood](https://github.com/anomalyco/blood)** ([blood-lang.org](https://blood-lang.org)), version 0.0.28, with one
 file per system, in Objective-C or C, for the parts Blood does not cover.

@@ -375,6 +375,14 @@ priv fn saving(a: App, mut v: ui.View<Msg>) {
         v.field("pattern", "file name", a.pattern, ui.FieldSpec { w: .Fixed { pt: 340.0 }, style: st }) { move s => Msg.Name(s) }
         small(mut v, "eg", "screenshot 12.png becomes ${named(a.pattern, "screenshot 12", "2026-12-30", "09.41.07")}.${if a.book.list[a.book.cur].form == .Same { "png" } else { a.book.list[a.book.cur].form.word() }}")
     }
+    let said = if p.details == .All { "results also say where a photo was taken, and so does every copy you share. marked-up pictures keep only the date." } else if p.details == .Nothing { "results say nothing about a photo, not even when it was taken." } else { "the place and the camera are taken out. photos keep their order." }
+    setting(mut v, "details", "photo details", said) { mut v =>
+        for (k, name, d) in [("date", "keep only the date", Details.Date), ("all", "keep everything", Details.All), ("none", "remove everything", Details.Nothing)] {
+            let q = p
+            q.details = d
+            choice(mut v, k, name, p.details == d, .Choose(q))
+        }
+    }
     setting(mut v, "over", "marked-up picture", if p.over { "takes the place of the first result, which goes to the trash." } else { "saved beside the first one, with covered, cropped or marked in its name." }) { mut v =>
         let q = p
         q.over = false

@@ -33,9 +33,12 @@ crop. Click a mark to take it away. "copy" (or Enter) saves the marked picture b
   Windows, keeps its own copy, which macrophage cannot remove.
 - "undo" takes the marks back, one round at a time.
 
-**It forgets where a photo was taken.** No result says where or when a picture was taken, or with which camera, also when
-it could not be made smaller and only that was taken out. Which way up it goes and its colours stay. The original is not
-changed.
+**It forgets where a photo was taken.** No result says where a picture was taken, or with which camera, also when it could
+not be made smaller and only that was taken out. The date and time it was taken stay, without the time zone, so that photos
+keep their order. Which way up it goes and its colours stay too. The original is not changed. In the settings, "photo
+details" can also keep everything, the place included, or remove the date as well. A marked-up picture never keeps more
+than the date. When everything is kept, words that a photo program put beside the Exif (XMP, IPTC) only stay in a file
+that is handed back as it was.
 
 **It opens HEIC**, the photos of an iPhone, and turns them into JPG, WebP or PNG. HEIC is already very small, so a photo at
 its full size can come out larger than it was, above all as WebP or PNG. When it is half as big again or more, the card says so and lets you keep it or make a JPG. If
@@ -84,7 +87,7 @@ In the menu bar or tray icon, with Control+Option+M (Ctrl+Alt+M on Windows and L
 - **catch**: whether to catch new screenshots, whether to skip small ones, and whether to come out for a drag
 - **convert**: up to four blood types, each a saved set of choices: format (same, WebP, JPG, PNG), colors, JPG quality,
   width (a percentage, a number of pixels, or Retina to normal size) and a limit for the size of the file
-- **save**: whether each result is copied, whether a marked-up picture replaces the first result, which folder it goes in, its name, with `{name}`, `{date}` and `{time}`, and
+- **save**: whether each result is copied, what it says about a photo, whether a marked-up picture replaces the first result, which folder it goes in, its name, with `{name}`, `{date}` and `{time}`, and
   whether to keep the original (the usual setting) or move it to the Trash once the result is saved
 - **app**: which corner, how long a result stays, opening at login, and updates
 

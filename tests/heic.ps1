@@ -33,4 +33,17 @@ if (-not $Missing) {   # a damaged one is not the computer's fault
     $said = "$(Get-Content "$dir/said.txt" -Raw)".Trim(); "damaged, exit code $($p.ExitCode): $said"
     if ($p.ExitCode -ne 1 -or $said -notlike "can't read*") { $bad++; "FAIL" }
 }
+# Whether Windows shows the date that a result keeps. It has to for a JPG; the others are only told.
+$hex = [regex]::Match((Get-Content photo_tests.blood -Raw), 'DATED: str = "([0-9a-f]+)"').Groups[1].Value
+[IO.File]::WriteAllBytes("$dir/dated.jpg", [byte[]]($hex -split '(..)' | Where-Object { $_ } | ForEach-Object { [Convert]::ToByte($_, 16) }))
+foreach ($form in "jpg", "png", "webp") {
+    [IO.File]::WriteAllText("$dir/data/settings.txt", "0`n$form 0 100 90 0`n")
+    Start-Process $Exe -ArgumentList "--data", "$dir/data", "--convert", "$dir/dated.jpg" -Wait -RedirectStandardError "$dir/said.txt" -RedirectStandardOutput "$dir/out.txt"
+    $file = (Get-Item ("$(Get-Content "$dir/said.txt" -Raw)".Trim() -replace ': \d.*$', ''))
+    $it = (New-Object -ComObject Shell.Application).Namespace($file.DirectoryName).ParseName($file.Name)
+    $day = $it.ExtendedProperty("System.Photo.DateTaken"); $place = $it.ExtendedProperty("System.GPS.Latitude")
+    "$form, Windows says it was taken: $day, at: $place"
+    if ($form -eq "jpg" -and "$day" -notlike "*2024*") { $bad++; "FAIL  the date does not show" }
+    if ($place) { $bad++; "FAIL  the place shows" }
+}
 if ($bad) { throw "$bad wrong" }

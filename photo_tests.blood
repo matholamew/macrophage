@@ -18,13 +18,20 @@ test "a picture is turned the way Exif says, all eight of them" {
 
 /// What a phone writes beside a picture: how it is turned (6), its maker, and the place.
 priv const PLACE: str = "GPS 40.4461 N 79.9822 W"
+priv const DATE: str = "2024:07:04 18:05:09"
 priv fn told(turn: u8) -> Vec<u8> {
-    let v = b"MM\x00*\x00\x00\x00\x08\x00\x02\x01\x0f\x00\x02\x00\x00\x00\x17\x00\x00\x00\x26\x01\x12\x00\x03\x00\x00\x00\x01\x00".to_vec()
+    let v = b"MM\x00*\x00\x00\x00\x08\x00\x03\x01\x0f\x00\x02\x00\x00\x00\x17\x00\x00\x00\x32\x01\x12\x00\x03\x00\x00\x00\x01\x00".to_vec()
     v.push(turn)
-    v.push_bytes(b"\x00\x00\x00\x00\x00\x00")
+    v.push_bytes(b"\x00\x00\x87\x69\x00\x04\x00\x00\x00\x01\x00\x00\x00\x4a\x00\x00\x00\x00")
     v.push_bytes(std.bytes.of_str(PLACE).view_of())
+    v.push_bytes(b"\x00")
+    // When, in which time zone, and the thousandths of a second.
+    v.push_bytes(b"\x00\x03\x90\x03\x00\x02\x00\x00\x00\x14\x00\x00\x00\x74\x90\x11\x00\x02\x00\x00\x00\x07\x00\x00\x00\x88\x92\x91\x00\x02\x00\x00\x00\x04042\x00\x00\x00\x00\x00")
+    v.push_bytes(std.bytes.of_str(DATE).view_of())
+    v.push_bytes(b"\x00-04:00\x00")
     v
 }
+priv fn dated(b: [u8]) -> bool { taken_of(b) == std.bytes.of_str("2024:07:04 18:05:09042") }
 priv fn says(b: [u8], words: str) -> bool {
     let w = std.bytes.of_str(words)
     for i in 0..b.len() { if i + w.len() <= b.len() && std.bytes.eq(b[i..i + w.len()], w.view_of()) { return true } }
@@ -71,27 +78,29 @@ priv fn with_place(f: Form, turn: u8) -> Vec<u8> fails { image.Error } {
     out
 }
 
-test "a picture that is handed back keeps its pixels, its colours and its turn, and forgets the place" {
+test "a picture that is handed back keeps its pixels, its colours, its turn and its date, and forgets the place" {
     for f in [Form.Jpg, Form.Png, Form.Webp] {
         for turn in [1u8, 6, 3] {
             let raw = with_place(f, turn)?
-            assert says(raw.view_of(), PLACE) && turn_of(raw.view_of()) == turn.to_u64()
-            let .Some(c) = clean(raw.view_of(), f) else { assert false; return }
-            assert !says(c.view_of(), "GPS") && !says(c.view_of(), "40.4461")
+            assert says(raw.view_of(), PLACE) && turn_of(raw.view_of()) == turn.to_u64() && dated(raw.view_of())
+            let .Some(c) = clean(raw.view_of(), f, true) else { assert false; return }
+            assert !says(c.view_of(), "GPS") && !says(c.view_of(), "40.4461") && !says(c.view_of(), "-04:00") && dated(c.view_of())
             assert turn_of(c.view_of()) == turn.to_u64() && kept(c.view_of(), f).icc == kept(raw.view_of(), f).icc && kept(c.view_of(), f).icc.len() == 400
+            let .Some(bare) = clean(raw.view_of(), f, false) else { assert false; return }
+            assert taken_of(bare.view_of()).len() == 0 && !says(bare.view_of(), "2024") && turn_of(bare.view_of()) == turn.to_u64()
             assert image.decode(c.view_of(), image.Caps.default())?.pixels == image.decode(raw.view_of(), image.Caps.default())?.pixels
             // Clean already: nothing changes any more.
-            assert (clean(c.view_of(), f) ?? Vec.new<u8>()) == c
+            assert (clean(c.view_of(), f, true) ?? Vec.new<u8>()) == c
         }
     }
 }
 
-test "the place is gone whatever the blood type, and the picture stands upright" {
+test "the place is gone and the date stays whatever the blood type, and the picture stands upright" {
     for f in [Form.Jpg, Form.Png, Form.Webp] {
         let raw = with_place(f, 6)?
         for to in [Form.Same, Form.Jpg, Form.Png, Form.Webp] { for shrink in 0..3u64 { for size in [100u64, 50] {
             let m = digest(raw.view_of(), Recipe { form: to, shrink, size, quality: 100 })?
-            assert !says(m.bytes.view_of(), "GPS")
+            assert !says(m.bytes.view_of(), "GPS") && !says(m.bytes.view_of(), "-04:00") && dated(m.bytes.view_of())
             // As it is seen, turned pixels or a mark that says so.
             let p = open_plain(m.bytes.view_of())?
             assert p.img.w.to_u64() == 10 * size / 100 && p.img.h.to_u64() == 24 * size / 100
@@ -106,15 +115,17 @@ test "a file that is cut off or damaged is never handed back as it was" {
         let raw = with_place(f, 6)?
         let whole = raw.len() - (if f == .Png { 0 } else { PLACE.len() })
         for cut in 0..whole {
-            if clean(raw.view_of()[0..cut], f) is .Some(c) { assert !says(c.view_of(), "GPS") }
+            if clean(raw.view_of()[0..cut], f, true) is .Some(c) { assert !says(c.view_of(), "GPS") }
             let _ = turn_of(raw.view_of()[0..cut])
+            let _ = taken_of(raw.view_of()[0..cut])
             let _ = kept(raw.view_of()[0..cut], f)
         }
         for i in 0..whole {
             let bad = raw.clone()
             bad[i] = bad[i] ^ 0xff
-            let _ = clean(bad.view_of(), f)
+            let _ = clean(bad.view_of(), f, true)
             let _ = turn_of(bad.view_of())
+            for c in taken_of(bad.view_of()) { assert (c >= 48 && c <= 58) || c == 32 }
         }
     }
 }
@@ -169,4 +180,97 @@ priv fn near(a: u8, b: i64) -> bool { let d = a.to_i64() - b; d < 26 && d > -26 
 
 test "only a HEIC that grows by half or more is worth a warning" {
     assert much_bigger(792, 3400) && much_bigger(100, 150) && !much_bigger(792, 938) && !much_bigger(100, 149) && !much_bigger(900, 400)
+}
+
+test "a date is kept to the last digit, and anything else in its place is not" {
+    for (rest, all) in [("", 19u64), ("5", 20), ("042", 22), ("1234", 23), ("123456789", 28)] {
+        let when = std.bytes.of_str("${DATE}${rest}")
+        for turn in [1u64, 6] {
+            let e = small_exif(turn, when.view_of())
+            assert taken_of(e.view_of()) == when && when.len() == all && turn_of(e.view_of()) == turn
+        }
+    }
+    assert small_exif(1, []).len() == 0 && small_exif(6, []).len() == 26
+    for odd in ["at the lake house !", "0000:00:00 00:00:00", "2024-07-04 18:05:09", "    :  :     :  :  "] {
+        assert taken_of(small_exif(1, std.bytes.of_str(odd).view_of()).view_of()).len() == 0
+    }
+}
+
+/// The end of a HEIC as phones make it: a list with a picture and its Exif, and where they are.
+priv fn heic_with(exif: Vec<u8>, kind: u8) -> Vec<u8> {
+    let v = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic".to_vec()
+    let wide: u64 = if kind == 2 { 4 } else { 2 }
+    let each = wide + (if kind > 0 { 2 } else { 0 }) + 4 + 8
+    let loc = 12 + 2 + wide + each * 2
+    let whole = 12 + 14 + 21 * 2 + loc
+    put_be(mut v, whole, 4); v.push_bytes(b"meta\x00\x00\x00\x00")
+    put_be(mut v, 14 + 42, 4); v.push_bytes(b"iinf\x00\x00\x00\x00\x00\x02")
+    for (id, name) in [(1u64, "hvc1"), (2, "Exif")] { put_be(mut v, 21, 4); v.push_bytes(b"infe\x02\x00\x00\x00"); put_be(mut v, id, 2); put_be(mut v, 0, 2); v.push_bytes(std.bytes.of_str(name).view_of()); v.push(0) }
+    put_be(mut v, loc, 4); v.push_bytes(b"iloc"); v.push(kind); v.push_bytes(b"\x00\x00\x00\x44\x00"); put_be(mut v, 2, wide)
+    let at = 24 + whole
+    for (id, from, n) in [(1u64, at, 5u64), (2, at + 5, exif.len() + 10)] {
+        put_be(mut v, id, wide)
+        if kind > 0 { put_be(mut v, 0, 2) }
+        put_be(mut v, 0, 2); put_be(mut v, 1, 2); put_be(mut v, from, 4); put_be(mut v, n, 4)
+    }
+    v.push_bytes(b"photo\x00\x00\x00\x06Exif\x00\x00")
+    v.push_bytes(exif.view_of())
+    v
+}
+priv fn put_be(mut v: Vec<u8>, n: u64, many: u64) { for i in 0..many { v.push((n >> (8 * (many - 1 - i)) & 255).to_u8()) } }
+
+test "the date is found in a HEIC, and a damaged one does no harm" {
+    for kind in [0u8, 1, 2] {
+        let raw = heic_with(told(6), kind)
+        assert is_heic(raw.view_of()) && dated(raw.view_of())
+        for cut in 0..raw.len() { let _ = taken_of(raw.view_of()[0..cut]) }
+        for i in 0..raw.len() { for x in [0xffu8, 0x80, 1] { let bad = raw.clone(); bad[i] = bad[i] ^ x; let _ = taken_of(bad.view_of()) } }
+    }
+}
+
+test "everything stays or everything goes, as chosen, but marks never let the place through" {
+    for f in [Form.Jpg, Form.Png, Form.Webp] {
+        let raw = with_place(f, 6)?
+        for to in [Form.Same, Form.Jpg, Form.Png, Form.Webp] { for size in [100u64, 50] {
+            let r = Recipe { form: to, size, quality: 100 }
+            let all = open_plain(raw.view_of())?
+            all.details = .All
+            let m = digest_photo(raw.view_of(), move all, r, [])?
+            assert says(m.bytes.view_of(), PLACE) && dated(m.bytes.view_of())
+            let p = open_plain(m.bytes.view_of())?
+            assert p.img.w.to_u64() == 10 * size / 100 && p.keep.icc.len() == 400
+            let none = open_plain(raw.view_of())?
+            none.details = .Nothing
+            let n = digest_photo(raw.view_of(), move none, r, [])?
+            assert !says(n.bytes.view_of(), "GPS") && !says(n.bytes.view_of(), "2024")
+            let hidden = open_plain(raw.view_of())?
+            hidden.details = .All
+            let h = digest_photo(raw.view_of(), move hidden, r, [Round { marks: [Mark { tool: .Cover, a: At { x: 1.0, y: 1.0 }, b: At { x: 5.0, y: 5.0 } }] }])?
+            assert !says(h.bytes.view_of(), "GPS") && dated(h.bytes.view_of())
+        } }
+    }
+    // A phone that leaves more room after its Exif than a JPG can hold.
+    let roomy = told(6)
+    let used = roomy.len()
+    for _ in 0..100_000u64 { roomy.push(0) }
+    let w = whole_exif(heic_with(roomy, 0).view_of())
+    assert w.len() == used && says(w.view_of(), PLACE) && dated(w.view_of()) && turn_of(w.view_of()) == 1
+    for i in 0..told(6).len() {
+        for x in [0xffu8, 0x80, 1] { let bad = heic_with(told(6), 0); let at = bad.len() - told(6).len() + i; bad[at] = bad[at] ^ x; let _ = whole_exif(bad.view_of()) }
+        let _ = whole_exif(heic_with(told(6), 0).view_of()[0..150 + i])
+    }
+    for d in [Details.Date, Details.All, Details.Nothing] { assert Prefs.load(Prefs { details: d }.save()).details == d }
+    assert Prefs.load("details 3\n").details == .Date
+}
+
+// 48 by 32, with a date, a time zone, a place and a camera. Written by exiftool. `tests/dates.sh` and `tests/heic.ps1` show it to the system too.
+priv const DATED: str = "ffd8ffe000104a46494600010100000000000000ffe101684578696600004d4d002a000000080007011000020000000600000062011a00050000000100000068011b000500000001000000700128000300000001000100000213000300000001000100008769000400000001000000788825000400000001000000ee0000000050686f6e65000000000000000001000000000000000100079000000700000004303233329003000200000014000000d29011000200000007000000e6910100070000000401020300929100020000000430343200a00000070000000430313030a001000300000001ffff000000000000323032343a30373a30342031383a30353a3039002d30343a30300000000500000001000000040203000000010002000000024e0000000002000500000003000001300003000200000002570000000004000500000003000001480000000000000028000000010000001a000000010000047d000000190000004f000000010000003a000000010000003000000001ffdb004300030202020202030202020303030304060404040404080606050609080a0a090809090a0c0f0c0a0b0e0b09090d110d0e0f101011100a0c12131210130f101010ffdb00430103030304030408040408100b090b1010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010ffc00011080020003003011100021101031101ffc400190000030101010000000000000000000000030405060207ffc4002d10000201030303030303050000000000000102110304210012310541611322510691a11432712381d1e1f0ffc4001c0100030003000300000000000000000000040506020307000809ffc400311100010203050801030403000000000000010211032131000405415106121361718191f0c1a1d1e1152223b13242f1ffda000c03010002110311003f00f0a1e91dcfb7d662b2d4880e4000e4cf98f3075c823e1b78bba804258190efd1dbaf6b7d238b0b8a9de4ac062e3f74bedf4f91696dd4295a7bdacd594fb9c3032a488ef91fc8c6abae186ad4b4b4cf5a8e83e969dc763a225dcc30b2989abb6790cfda59eb1beb2ea03d25b47157015a967729fb48827c9d512b6662ad3bebfdc9676326e743e6968fbb6d1e218329288ea061993ce81c4c87ae445aad8f41b6aaeef56ba9409b83b3062c481c89f8fc46a66f980c4516850a743fe4006d0b573b56dc36d21de40de132f91d4d7c65d2cb5e580a61ad14ad3a0154d42ac1b13230791f9cf3a2a3eccc682824b9ed37356e92edadaae1de20c7600b8f7ed33a5b3b5d4d9dcbba572cbbc6edd020769e7b138ef1a529c395121f08a09d4d5b9cbe759594de618bbc42b82b627c7de761d97505bc4315a953dd20bc482dc73d81c703efcebbc5cf61549402b19096f7c6a27906b7343b5b0e389a8a73336952649a799655615cf59b8fd52fac295c284c82324769833f93e674d97b010e15dcaeee4ee86d0107916fb6769e898915a84254507983a57fdbaf2e565454bb352ab9b7508c0ee8e1573c088fbfc68ab8c08d879e1a932065a96d7597b3b797874c2e26f6f24d5cb68da33f291f0f6ba3757a568a8af717492847b11649ddfb64199cf1df1acaf5715dea39526125b42f9803b7d6c561988c0ba278684b8d09e7a4877ef6b1797a5cd5ad5ea2b3e3db4a008e6231c4cfc68fbc6cfa17047061790fd9ff00133ad2d589c617061065f72438f1afad6cdf51bb6a35ff00aaa9b6e093b957bf9139391c7cfdd3ab6611052f150dd04ff0d49fd2c9ef3b43101fe52c1fc81a8acebcf2b602b75eeadd3bd95dabecdb1b81048ef03b81dc6756977c2e228ef84be4c39ebaff0076f5c616d8a54a376587dd0f31db3ab52cca7d5b4857df7359c89106a27bce32436713df8e7f9d38c3a32ae4782a87bc0bbb071c9f27f64e2cd97b490228de480c6ae5a7d897f9d2d73a6f5bb0acbb8ad6f49e961d541e046481c79ff7aab3855db1087bf77480b67632acc87f8fed858abb6d2a420254bc9aa72a6bfd0e769f71d68dad3a815ea2b96950410001de6640f3e635357dd9f5a164c54cb97bf359b5b61c721c394357477ebf819f476237fad2e6e29bd16154ef9fd841869119ed1031dfb681b8c4897188375477730c4e5efe2d8df36d14b81c277326d4cbb019be9adb8a9f54d3bfb434ea9a6d5815697660149191e4e3e719cead215c2ed88238a90d2a3579bfafced37131f8a5c43529fccf9c8fb9da17507a57094eb8ba68580a514291f38f839fed1ab4baeca48c020033f6be7bf216e5a8bc2e3a08881c86f7af9b2f52ccd721daa02eaa5636ed24cf248fbfc49d609d9355d14170e9ed7f167b153c785ba55fb879edc9a9decd5b753bab18b30a76a2fa6a77900cc6227fc69eddb008491be9239fa25c856c0feab1aeb0da3a1d233916990ff3d6c3eab782ecb57ad68ac270ca429f1f9c73ad91f07baf08c423e83a5339596de3185453c38658d4ef3f8707dd6b6936a951ae6a0f546f077056c13c7247fddb3c6a422e0975077948de14a4b3cbf36670b138c07f22eb39532ad3fed8f5855a6ab714a98214c927001813ce4ea9ae382dd2f09dc4ad8b539d1ab4cbe6c1de71252626fb3cf5ceb94877fbdbffd9"
+
+test "the date another program wrote is read, and written so that it can be read" {
+    let raw = from_hex(DATED)
+    assert dated(raw.view_of()) && says(raw.view_of(), "Phone")
+    for f in [Form.Same, Form.Jpg, Form.Png, Form.Webp] {
+        let m = digest(raw.view_of(), Recipe { form: f })?
+        assert dated(m.bytes.view_of()) && !says(m.bytes.view_of(), "Phone")
+    }
 }

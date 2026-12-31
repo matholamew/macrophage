@@ -89,6 +89,8 @@ struct Job {
     path: str, into: str, name: str, recipe: Recipe, spot: At, shot: bool, task: Task = Task.Eat
     /// The marks, always put on the original again, so that nothing is lost by marking twice.
     rounds: Vec<Round> = []
+    /// What the result may say about a photo, as set when the job is handed over.
+    details: Details = Details.Date
     /// The marked file this one takes the place of, or nothing.
     old: str = ""
     /// The result without marks, when it is kept beside the marked one.
@@ -233,7 +235,7 @@ pub fn main() -> u8 {
         let book = try { Book.load(std.sys.Fs.read_text("$dir/settings.txt")?) } catch { _ => { first = true; Book.first() } }
         let prefs = try { Prefs.load(std.sys.Fs.read_text("$dir/choices.txt")?) } catch { _ => Prefs {} }
         if file != "" {
-            let d = convert(Job { path: file, into: results, name: stem(base(file)), recipe: book.list[book.cur], spot: HOME, shot: false })
+            let d = convert(Job { path: file, into: results, name: stem(base(file)), recipe: book.list[book.cur], spot: HOME, shot: false, details: prefs.details })
             return if d.why == "" { say("${d.path}: ${size_text(d.now)}, was ${size_text(d.was)}", 0) } else { say(d.why, 1) }
         }
         let words = try { std.sys.Fs.read_text("$dir/results.txt")?.split("\n") } catch { _ => [] }
@@ -278,6 +280,7 @@ fn convert(j: Job) -> Done needs { std.sys.Fs, Codec } {
         if j.rounds.len() == 0 { if j.first is .Some(f) { if std.sys.Fs.exists(f.path)? { return f.clone() } } }
         let raw = std.sys.Fs.read(j.path)?
         let photo = open_photo(raw.view_of())?
+        photo.details = j.details
         let heic = photo.heic
         let meal = digest_photo(raw.view_of(), move photo, j.recipe, j.rounds)?
         std.sys.Fs.make_dir_all(j.into)?
@@ -458,9 +461,9 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
         if done.try_recv() is .Ok(d) { a.finish(move d) }
         a.next_meal()
         if a.eating is .Some(j) {
-            if !a.sent { a.sent = jobs.try_send(j.again(j.recipe, j.spot)) is .Ok(_) }
+            if !a.sent { a.sent = jobs.try_send(j.now_with(a.prefs.details)) is .Ok(_) }
         }
-        if a.side is .Some(j) { if !a.side_sent { a.side_sent = jobs.try_send(j.again(j.recipe, j.spot)) is .Ok(_) } }
+        if a.side is .Some(j) { if !a.side_sent { a.side_sent = jobs.try_send(j.now_with(a.prefs.details)) is .Ok(_) } }
         if a.mark is .Some(m) { if m.stale && r.is_open(.Mark) {
             let p = m.picture()
             let id = m.image
@@ -628,6 +631,7 @@ fn App.order(mut a: App, path: str, k: u64, spot: At, shot: bool, near: str) nee
 }
 
 /// The same picture once more, with another recipe.
+fn Job.now_with(j: Job, details: Details) -> Job { let c = j.again(j.recipe, j.spot); c.details = details; c }
 fn Job.again(j: Job, recipe: Recipe, spot: At) -> Job { Job { path: j.path.clone(), into: j.into.clone(), name: j.name.clone(), recipe, spot, shot: j.shot, task: j.task, rounds: copy_rounds(j.rounds), old: j.old.clone(), first: j.first.clone(), binned: j.binned } }
 
 fn stamp_now() -> (str, str) needs { std.sys.Clock } {

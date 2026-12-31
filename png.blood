@@ -2,7 +2,7 @@
 /// colour profile and dots per inch, without which a Mac screenshot changes colour or doubles in size.
 namespace macrophage
 
-pub struct Kept { icc: Vec<u8> = [], phys: Vec<u8> = [] }
+pub struct Kept { icc: Vec<u8> = [], phys: Vec<u8> = [], exif: Vec<u8> = [] }
 
 priv fn be32(b: [u8], i: u64) -> u64 { b[i].to_u64() << 24 | b[i + 1].to_u64() << 16 | b[i + 2].to_u64() << 8 | b[i + 3].to_u64() }
 priv fn put_be32(mut v: Vec<u8>, n: u64) { for s in [24u64, 16, 8, 0] { v.push((n >> s & 255).to_u8()) } }
@@ -17,9 +17,9 @@ fn chunk(mut out: Vec<u8>, name: str, body: [u8]) {
     put_be32(mut out, crc)
 }
 
-/// Reads the colour profile out of a picture, and the dots per inch of a PNG. Anything odd is left out.
+/// Reads the colour profile out of a picture, the date it was taken, and the dots per inch of a PNG. Anything odd is left out.
 pub fn kept(raw: [u8], was: Form) -> Kept {
-    let k = Kept {}
+    let k = Kept { exif: small_exif(1, taken_of(raw).view_of()) }
     if was == .Png {
         let i: u64 = 8
         while i + 12 <= raw.len() {
@@ -58,12 +58,13 @@ pub fn kept(raw: [u8], was: Form) -> Kept {
     k
 }
 
-/// Puts the profile (and, for a PNG at full size, the dots per inch) into a finished picture.
+/// Puts the profile and the date (and, for a PNG at full size, the dots per inch) into a finished picture.
 pub fn with_kept(move bytes: Vec<u8>, to: Form, k: Kept, w: u32, h: u32, clear: bool) -> Vec<u8> {
     let b = bytes.view_of()
     let out: Vec<u8> = []
+    let exif = k.exif.view_of()
     if to == .Png {
-        if b.len() < 33 || (k.icc.len() == 0 && k.phys.len() == 0) { return bytes }
+        if b.len() < 33 || (k.icc.len() == 0 && k.phys.len() == 0 && exif.len() == 0) { return bytes }
         out.push_bytes(b[0..33])
         if k.icc.len() > 0 {
             let body: Vec<u8> = []
@@ -72,12 +73,15 @@ pub fn with_kept(move bytes: Vec<u8>, to: Form, k: Kept, w: u32, h: u32, clear: 
             chunk(mut out, "iCCP", body.view_of())
         }
         if k.phys.len() > 0 { chunk(mut out, "pHYs", k.phys.view_of()) }
+        if exif.len() > 0 { chunk(mut out, "eXIf", exif) }
         out.push_bytes(b[33..b.len()])
     } else if to == .Jpg {
         // One mark holds 65519 bytes of it.
         let parts = (k.icc.len() + 65518) / 65519
-        if parts == 0 || parts > 255 { return bytes }
+        if parts > 255 { parts = 0 }
+        if parts == 0 && exif.len() == 0 { return bytes }
         out.push_bytes(b"\xff\xd8")
+        if exif.len() > 0 { out.push_bytes(exif_mark(exif).view_of()) }
         for i in 0..parts {
             let part = k.icc.view_of()[i * 65519..std.num.min<u64>(k.icc.len(), (i + 1) * 65519)]
             let n = part.len() + 16
@@ -91,20 +95,23 @@ pub fn with_kept(move bytes: Vec<u8>, to: Form, k: Kept, w: u32, h: u32, clear: 
         }
         out.push_bytes(b[2..b.len()])
     } else {
-        if k.icc.len() == 0 || b.len() < 20 || !std.bytes.eq(b[12..16], b"VP8L") { return bytes }
+        if (k.icc.len() == 0 && exif.len() == 0) || b.len() < 20 || !std.bytes.eq(b[12..16], b"VP8L") { return bytes }
         let odd = k.icc.len() & 1
         out.push_bytes(b"RIFF")
-        put_le32(mut out, 4 + 18 + 8 + k.icc.len() + odd + b.len() - 12)
+        put_le32(mut out, 4 + 18 + (if k.icc.len() > 0 { 8 + k.icc.len() + odd } else { 0 }) + b.len() - 12 + (if exif.len() > 0 { 8 + exif.len() } else { 0 }))
         out.push_bytes(b"WEBPVP8X")
         put_le32(mut out, 10)
-        out.push(if clear { 48 } else { 32 })
+        out.push((if clear { 16u8 } else { 0 }) | (if k.icc.len() > 0 { 32u8 } else { 0 }) | (if exif.len() > 0 { 8u8 } else { 0 }))
         for _ in 0..3u64 { out.push(0) }
         for n in [w.to_u64() - 1, h.to_u64() - 1] { for s in [0u64, 8, 16] { out.push((n >> s & 255).to_u8()) } }
-        out.push_bytes(b"ICCP")
-        put_le32(mut out, k.icc.len())
-        out.push_bytes(k.icc.view_of())
-        if odd == 1 { out.push(0) }
+        if k.icc.len() > 0 {
+            out.push_bytes(b"ICCP")
+            put_le32(mut out, k.icc.len())
+            out.push_bytes(k.icc.view_of())
+            if odd == 1 { out.push(0) }
+        }
         out.push_bytes(b[12..b.len()])
+        if exif.len() > 0 { out.push_bytes(b"EXIF"); put_le32(mut out, exif.len()); out.push_bytes(exif) }
     }
     out
 }

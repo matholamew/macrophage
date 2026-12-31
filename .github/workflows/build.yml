@@ -100,6 +100,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./build.sh
+      - name: The date of a photo shows, and its place does not
+        run: tests/dates.sh build/Macrophage.app/Contents/MacOS/macrophage
       - run: ditto -c -k --keepParent build/Macrophage.app build/Macrophage.zip
       - uses: actions/upload-artifact@v4
         with: { name: macrophage-mac, path: build/Macrophage.zip }

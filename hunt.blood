@@ -81,11 +81,11 @@ pub fn Stay.live(mut s: Stay, dt: f32, held: bool) {
 /// `over`: a marked-up picture takes the place of the first result.
 /// `linger`: seconds a finished picture stays on screen. 0 keeps it there until it is taken.
 @derive(Copy, Eq, Show)
-pub struct Prefs { auto: bool = true, drag: bool = true, trash: bool = false, beside: bool = false, corner: u64 = 0, linger: u64 = 30, copy: bool = true, skip: u64 = 0, update: bool = true, over: bool = false }
+pub struct Prefs { auto: bool = true, drag: bool = true, trash: bool = false, beside: bool = false, corner: u64 = 0, linger: u64 = 30, copy: bool = true, skip: u64 = 0, update: bool = true, over: bool = false, details: Details = Details.Date }
 
 pub fn bit(b: bool) -> u64 { if b { 1 } else { 0 } }
 
-pub fn Prefs.save(p: Prefs) -> str { "auto ${bit(p.auto)}\ndrag ${bit(p.drag)}\ntrash ${bit(p.trash)}\nbeside ${bit(p.beside)}\ncorner ${p.corner}\nlinger ${p.linger}\ncopy ${bit(p.copy)}\nskip ${p.skip}\nupdate ${bit(p.update)}\nover ${bit(p.over)}\n" }
+pub fn Prefs.save(p: Prefs) -> str { "auto ${bit(p.auto)}\ndrag ${bit(p.drag)}\ntrash ${bit(p.trash)}\nbeside ${bit(p.beside)}\ncorner ${p.corner}\nlinger ${p.linger}\ncopy ${bit(p.copy)}\nskip ${p.skip}\nupdate ${bit(p.update)}\nover ${bit(p.over)}\ndetails ${if p.details == .All { 1u64 } else if p.details == .Nothing { 2u64 } else { 0u64 }}\n" }
 
 /// Reads what `save` wrote. A line it does not understand changes nothing.
 pub fn Prefs.load(text: str) -> Prefs {
@@ -97,6 +97,7 @@ pub fn Prefs.load(text: str) -> Prefs {
         if w[0] == "linger" { p.linger = n }
         if w[0] == "skip" { p.skip = n }
         if w[0] == "corner" && n < 4 { p.corner = n }
+        if w[0] == "details" && n < 3 { p.details = if n == 1 { .All } else if n == 2 { .Nothing } else { .Date } }
         if n > 1 { continue }
         if w[0] == "auto" { p.auto = n == 1 }
         if w[0] == "drag" { p.drag = n == 1 }

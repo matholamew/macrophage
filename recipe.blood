@@ -79,7 +79,11 @@ pub fn digest_marked(raw: [u8], r: Recipe, rounds: Vec<Round>) -> Meal fails { i
 /// The same, for a picture that is open already. The marks go in before anything else, at full size.
 pub fn digest_photo(raw: [u8], move p: Photo, r: Recipe, rounds: Vec<Round>) -> Meal fails { image.Error } {
     let was = p.was
-    let keep = Kept { icc: p.keep.icc.clone(), phys: p.keep.phys.clone() }
+    // A marked-up picture hides something, so of the rest it never says more than the date.
+    let all = p.details == .All && rounds.len() == 0
+    let exif: Vec<u8> = if all { whole_exif(raw) } else if p.details == .Nothing { [] } else { p.keep.exif.clone() }
+    let date = p.details != .Nothing
+    let keep = Kept { icc: p.keep.icc.clone(), phys: p.keep.phys.clone(), exif: move exif }
     // HEIC cannot be written, and a photo is far too large as a PNG.
     let other = if p.heic && !see_through(p.img) { Form.Jpg } else { Form.Png }
     let to = if r.form != .Same { r.form } else if was == .Same { other } else { was }
@@ -89,7 +93,7 @@ pub fn digest_photo(raw: [u8], move p: Photo, r: Recipe, rounds: Vec<Round>) -> 
     if wide != full { src = narrow(src, wide)? }
     // For when it is as small as it gets: the same picture rather than a bigger one, without what else is
     // in its file. Never when it was marked up: `raw` still shows what the marks hide.
-    let same: Option<Vec<u8>> = if rounds.len() == 0 && to == was && wide == full { clean(raw, was) } else { .None }
+    let same: Option<Vec<u8>> = if rounds.len() == 0 && to == was && wide == full { if all { .Some(raw.to_vec()) } else { clean(raw, was, date) } } else { .None }
     let limit = if r.fit == 0 { raw.len() + 1_000_000_000 } else { r.fit * 1000 }
     // First the recipe as it stands, then rougher ones, then fewer pixels, until it fits.
     let tries: Vec<(u64, u64)> = [(r.shrink, r.quality)]
@@ -131,7 +135,7 @@ priv fn narrow(src: image.Image, w: u64) -> image.Image fails { image.Error } {
 }
 
 priv fn pack(img: image.Image, to: Form, shrink: u64, quality: u64, keep: Kept, whole: bool) -> Vec<u8> fails { image.Error } {
-    let k = Kept { icc: keep.icc.clone(), phys: if whole { keep.phys.clone() } else { [] } }
+    let k = Kept { icc: keep.icc.clone(), phys: if whole { keep.phys.clone() } else { [] }, exif: keep.exif.clone() }
     if to == .Jpg {
         return with_kept(image.jpeg_encode(image.flatten_rgba(img, 0xffffff)?, quality.to_u32())?, to, k, img.w, img.h, see_through(img))
     }

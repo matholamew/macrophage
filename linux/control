@@ -6,7 +6,7 @@ Homepage: https://github.com/matholamew/macrophage
 Section: graphics
 Priority: optional
 Depends: curl, tar, libc6 (>= 2.38), libxcb1, libxcb-randr0, libxcb-shape0, libxcb-xfixes0, libsystemd0, libwayland-client0, libxkbcommon0, libharfbuzz0b, libfontconfig1, libfreetype6, libvulkan1
-Recommends: mesa-vulkan-drivers | vulkan-icd, xwayland, xdg-desktop-portal
+Recommends: libheif1, libheif-plugin-libde265, mesa-vulkan-drivers | vulkan-icd, xwayland, xdg-desktop-portal
 Description: White blood cell that shrinks and converts screenshots
  Sits in the tray, comes out for a new screenshot or a dragged picture, and
  gives back a smaller one. Written in Blood.

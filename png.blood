@@ -6,9 +6,9 @@ pub struct Kept { icc: Vec<u8> = [], phys: Vec<u8> = [] }
 
 priv fn be32(b: [u8], i: u64) -> u64 { b[i].to_u64() << 24 | b[i + 1].to_u64() << 16 | b[i + 2].to_u64() << 8 | b[i + 3].to_u64() }
 priv fn put_be32(mut v: Vec<u8>, n: u64) { for s in [24u64, 16, 8, 0] { v.push((n >> s & 255).to_u8()) } }
-priv fn put_le32(mut v: Vec<u8>, n: u64) { for s in [0u64, 8, 16, 24] { v.push((n >> s & 255).to_u8()) } }
+fn put_le32(mut v: Vec<u8>, n: u64) { for s in [0u64, 8, 16, 24] { v.push((n >> s & 255).to_u8()) } }
 
-priv fn chunk(mut out: Vec<u8>, name: str, body: [u8]) {
+fn chunk(mut out: Vec<u8>, name: str, body: [u8]) {
     put_be32(mut out, body.len())
     let at = out.len()
     out.push_bytes(std.bytes.of_str(name).view_of())
@@ -17,7 +17,7 @@ priv fn chunk(mut out: Vec<u8>, name: str, body: [u8]) {
     put_be32(mut out, crc)
 }
 
-/// Reads the colour profile and dots per inch out of a PNG or JPG. Anything odd is left out.
+/// Reads the colour profile out of a picture, and the dots per inch of a PNG. Anything odd is left out.
 pub fn kept(raw: [u8], was: Form) -> Kept {
     let k = Kept {}
     if was == .Png {
@@ -46,7 +46,15 @@ pub fn kept(raw: [u8], was: Form) -> Kept {
             if raw[i + 1] == 226 && n > 16 && std.bytes.eq(raw[i + 4..i + 15], b"ICC_PROFILE") { k.icc.push_bytes(raw[i + 18..i + 2 + n]) }
             i += 2 + n
         }
-    }
+    } else if was == .Webp {
+        let i: u64 = 12
+        while i + 8 <= raw.len() {
+            let n = raw[i + 4].to_u64() | raw[i + 5].to_u64() << 8 | raw[i + 6].to_u64() << 16 | raw[i + 7].to_u64() << 24
+            if n > raw.len() - i - 8 { break }
+            if std.bytes.eq(raw[i..i + 4], b"ICCP") { k.icc = raw[i + 8..i + 8 + n].to_vec(); break }
+            i += 8 + n + (n & 1)
+        }
+    } else { k.icc = tiff_icc(raw) }
     k
 }
 
@@ -66,13 +74,21 @@ pub fn with_kept(move bytes: Vec<u8>, to: Form, k: Kept, w: u32, h: u32, clear: 
         if k.phys.len() > 0 { chunk(mut out, "pHYs", k.phys.view_of()) }
         out.push_bytes(b[33..b.len()])
     } else if to == .Jpg {
-        if k.icc.len() == 0 || k.icc.len() > 65000 { return bytes }
-        out.push_bytes(b"\xff\xd8\xff\xe2")
-        let n = k.icc.len() + 16
-        out.push((n >> 8).to_u8())
-        out.push((n & 255).to_u8())
-        out.push_bytes(b"ICC_PROFILE\x00\x01\x01")
-        out.push_bytes(k.icc.view_of())
+        // One mark holds 65519 bytes of it.
+        let parts = (k.icc.len() + 65518) / 65519
+        if parts == 0 || parts > 255 { return bytes }
+        out.push_bytes(b"\xff\xd8")
+        for i in 0..parts {
+            let part = k.icc.view_of()[i * 65519..std.num.min<u64>(k.icc.len(), (i + 1) * 65519)]
+            let n = part.len() + 16
+            out.push_bytes(b"\xff\xe2")
+            out.push((n >> 8).to_u8())
+            out.push((n & 255).to_u8())
+            out.push_bytes(b"ICC_PROFILE\x00")
+            out.push((i + 1).to_u8())
+            out.push(parts.to_u8())
+            out.push_bytes(part)
+        }
         out.push_bytes(b[2..b.len()])
     } else {
         if k.icc.len() == 0 || b.len() < 20 || !std.bytes.eq(b[12..16], b"VP8L") { return bytes }

@@ -33,6 +33,17 @@ crop. Click a mark to take it away. "copy" (or Enter) saves the marked picture b
   Windows, keeps its own copy, which macrophage cannot remove.
 - "undo" takes the marks back, one round at a time.
 
+**It forgets where a photo was taken.** No result says where or when a picture was taken, or with which camera, also when
+it could not be made smaller and only that was taken out. Which way up it goes and its colours stay. The original is not
+changed.
+
+**It opens HEIC**, the photos of an iPhone, and turns them into JPG, WebP or PNG. HEIC is already very small, so a photo at
+its full size can come out larger than it was, above all as WebP or PNG. JPG is the best choice for photos.
+
+- A Mac can always read them, and so can Ubuntu's desktop. If yours says it can't: `sudo apt install libheif-plugin-libde265`.
+- Windows needs two parts from the Microsoft Store: "HEIF Image Extensions", which is free, and "HEVC Video Extensions",
+  which some computers come with and otherwise costs about a dollar. macrophage says which one is missing.
+
 ## Get it
 
 Take the file for your computer from the [newest release](https://github.com/matholamew/macrophage/releases/latest).
@@ -159,6 +170,7 @@ runs for `main` alone. On a free account GitHub can only limit them like that in
 | `meal.blood` | the cell's movements, as numbers over time |
 | `cell.blood` | the cell itself, a shader |
 | `mark.blood` | blur, cover, arrow and crop, drawn into the picture |
+| `photo.blood` | opening pictures the right way up, HEIC too, and leaving out where they were taken |
 | `recipe.blood`, `quantize.blood`, `png.blood` | turning pictures into other pictures |
 | `update.blood` | finding, checking and installing a newer version |
 | `view.blood` | labels and the options window |
@@ -167,7 +179,7 @@ runs for `main` alone. On a free account GitHub can only limit them like that in
 
 ## Limits
 
-It reads PNG, JPG, WebP, BMP, TIFF, TGA and QOI. It cannot read HEIC or write AVIF, and its WebP is always
+It reads PNG, JPG, WebP, BMP, TIFF, TGA, QOI and HEIC, up to 64 million pixels. It cannot write HEIC or AVIF, and its WebP is always
 lossless after the colours are reduced. An animated GIF comes out as one still picture.
 
 Colour reduction is adapted from Transfuse (MIT), see `THIRD_PARTY.txt`.

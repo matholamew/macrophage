@@ -1,0 +1,236 @@
+/// Opening a picture the way its maker meant it: the right way up, and a photo from an iPhone too. And
+/// handing one back without what else is in the file, such as where it was taken.
+namespace macrophage
+
+/// Reads HEIC with what the computer has for it. Used beside the drawing, so it keeps nothing between calls.
+pub shareable extern service Codec {
+    /// Opens a picture of at most `most` pixels. `about` gets its width, its height, how it is turned
+    /// (as in Exif, 1 to 8) and the length of its colour profile. Gives 0 when that fails, and
+    /// `about[0]` is then 1 or 2 when the computer lacks a part that reads HEIC.
+    fn open(file: [u8], most: u64, mut about: [u32]) -> u64 = "mg_photo_open";
+    /// Hands over the pixels and the profile, and forgets the picture.
+    fn take(photo: u64, mut rgba: [u8], mut icc: [u8]) = "mg_photo_take";
+}
+
+/// What the computer lacks to read HEIC: the reader for its files, or the one for the pictures in them,
+/// which are single frames of HEVC film.
+@derive(Eq, Show, Copy)
+pub enum NoReader { File, Film }
+
+/// The largest picture to open. The newest iPhones make 48 million pixels.
+pub const MOST: u64 = 64_000_000
+
+pub struct Photo { img: image.Image, was: Form, keep: Kept, heic: bool = false }
+
+priv fn starts(b: [u8], at: u64, sig: [u8]) -> bool { b.len() >= at + sig.len() && std.bytes.eq(b[at..at + sig.len()], sig) }
+
+pub fn is_heic(b: [u8]) -> bool {
+    if !starts(b, 4, b"ftyp") || b.len() < 12 { return false }
+    for k in ["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"] { if std.bytes.eq(b[8..12], std.bytes.of_str(k).view_of()) { return true } }
+    false
+}
+
+pub fn form_of(b: [u8]) -> Form {
+    if starts(b, 0, b"\xff\xd8") { .Jpg } else if starts(b, 0, b"RIFF") && starts(b, 8, b"WEBP") { .Webp } else if starts(b, 0, b"\x89PNG") { .Png } else { .Same }
+}
+
+priv fn is_tiff(b: [u8]) -> bool { starts(b, 0, b"II*\x00") || starts(b, 0, b"MM\x00*") }
+
+/// Opens any picture but HEIC.
+pub fn open_plain(raw: [u8]) -> Photo fails { image.Error } {
+    let was = form_of(raw)
+    let img = image.decode(raw, image.Caps { max_pixels: MOST })?
+    Photo { img: upright(move img, turn_of(raw)), was, keep: kept(raw, was) }
+}
+
+pub fn open_photo(raw: [u8]) -> Photo needs { Codec } fails { image.Error, NoReader } {
+    if !is_heic(raw) { return open_plain(raw)? }
+    let about: Vec<u32> = [0, 0, 0, 0]
+    let h = Codec.open(raw, MOST, mut about)
+    if h == 0 { if about[0] == 1 { fail NoReader.Film }; if about[0] == 2 { fail NoReader.File }; fail image.Error.Unsupported }
+    let px: Vec<u8> = std.Vec.filled<u8>(about[0].to_u64() * about[1].to_u64() * 4, 0)
+    let icc: Vec<u8> = std.Vec.filled<u8>(about[3].to_u64(), 0)
+    Codec.take(h, mut px, mut icc)
+    let img = image.Image { w: about[0], h: about[1], pixels: move px }
+    Photo { img: upright(move img, about[2].to_u64()), was: .Same, keep: Kept { icc: move icc }, heic: true }
+}
+
+/// One entry of the table that Exif and TIFF share: its kind, how many, and where its value is.
+priv fn tag(b: [u8], want: u64) -> Option<(u64, u64, u64)> {
+    if !is_tiff(b) || b.len() < 8 { return .None }
+    let little = b[0] == 73
+    let at = num(b, 4, 4, little)
+    if at + 2 > b.len() { return .None }
+    for i in 0..num(b, at, 2, little) {
+        let e = at + 2 + i * 12
+        if e + 12 > b.len() { return .None }
+        if num(b, e, 2, little) == want { return .Some((num(b, e + 2, 2, little), num(b, e + 4, 4, little), e + 8)) }
+    }
+    .None
+}
+priv fn num(b: [u8], at: u64, n: u64, little: bool) -> u64 {
+    let v: u64 = 0
+    for i in 0..n { v = v << 8 | b[if little { at + n - 1 - i } else { at + i }].to_u64() }
+    v
+}
+
+priv fn turn_in(exif: [u8]) -> u64 {
+    let b = if starts(exif, 0, b"Exif\x00\x00") { exif[6..exif.len()] } else { exif }
+    let .Some(t) = tag(b, 274) else { return 1 }
+    let v = if t.0 == 3 { num(b, t.2, 2, b[0] == 73) } else { 1 }
+    if v >= 1 && v <= 8 { v } else { 1 }
+}
+
+/// The colour profile of a TIFF.
+pub fn tiff_icc(b: [u8]) -> Vec<u8> {
+    let .Some(t) = tag(b, 34675) else { return [] }
+    let at = num(b, t.2, 4, b[0] == 73)
+    if t.1 < 128 || at > b.len() || t.1 > b.len() - at { return [] }
+    b[at..at + t.1].to_vec()
+}
+
+/// How a picture has to be turned to stand upright, as Exif counts it. 1 is not at all.
+pub fn turn_of(raw: [u8]) -> u64 {
+    if is_tiff(raw) { return turn_in(raw) }
+    let was = form_of(raw)
+    if was == .Jpg {
+        let i: u64 = 2
+        while i + 4 <= raw.len() && raw[i] == 255 && raw[i + 1] != 218 {
+            let n = num(raw, i + 2, 2, false)
+            if n < 2 || i + 2 + n > raw.len() { return 1 }
+            if raw[i + 1] == 225 && starts(raw, i + 4, b"Exif\x00\x00") { return turn_in(raw[i + 4..i + 2 + n]) }
+            i += 2 + n
+        }
+    } else if was == .Png || was == .Webp {
+        let png = was == .Png
+        let i: u64 = if png { 8 } else { 12 }
+        while i + 8 <= raw.len() {
+            let n = num(raw, if png { i } else { i + 4 }, 4, !png)
+            if n > raw.len() - i - 8 { return 1 }
+            if starts(raw, if png { i + 4 } else { i }, if png { b"eXIf" } else { b"EXIF" }) { return turn_in(raw[i + 8..i + 8 + n]) }
+            i += if png { 12 + n } else { 8 + n + (n & 1) }
+        }
+    }
+    1
+}
+
+/// Turns the pixels themselves. `turn` is what Exif says about them.
+pub fn upright(move m: image.Image, turn: u64) -> image.Image {
+    if turn < 2 || turn > 8 { return m }
+    let w = m.w.to_u64()
+    let h = m.h.to_u64()
+    let side = turn > 4
+    let out: Vec<u8> = std.Vec.filled<u8>(w * h * 4, 0)
+    let to: u64 = 0
+    // Where the first pixel of the result comes from, and how far each step right or down goes.
+    let right = turn == 2 || turn == 3 || turn == 7 || turn == 8
+    let foot = turn == 3 || turn == 4 || turn == 6 || turn == 7
+    for y in 0..(if side { w } else { h }) {
+        for x in 0..(if side { h } else { w }) {
+            let a = if side { y } else { x }
+            let b = if side { x } else { y }
+            let from = ((if foot { h - 1 - b } else { b }) * w + (if right { w - 1 - a } else { a })) * 4
+            out[to] = m.pixels[from]
+            out[to + 1] = m.pixels[from + 1]
+            out[to + 2] = m.pixels[from + 2]
+            out[to + 3] = m.pixels[from + 3]
+            to += 4
+        }
+    }
+    image.Image { w: if side { m.h } else { m.w }, h: if side { m.w } else { m.h }, pixels: move out }
+}
+
+/// The smallest Exif there is: how the picture is turned, and nothing else.
+priv fn only_turn(turn: u64) -> Vec<u8> {
+    let v = b"II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00".to_vec()
+    v.push(turn.to_u8())
+    for _ in 0..7u64 { v.push(0) }
+    v
+}
+
+/// The same picture, to the last pixel, with only what is needed to show it: no place, no time, no camera,
+/// no words, no small copies. What is not known to be harmless goes. `.None` when the file is not
+/// put together as expected, so that it is never handed back as it was.
+pub fn clean(raw: [u8], was: Form) -> Option<Vec<u8>> {
+    match was { .Jpg => clean_jpg(raw), .Png => clean_png(raw), .Webp => clean_webp(raw), .Same => .None }
+}
+
+priv fn clean_jpg(raw: [u8]) -> Option<Vec<u8>> {
+    let out = b"\xff\xd8".to_vec()
+    let turn = turn_of(raw)
+    if turn > 1 { out.push_bytes(b"\xff\xe1\x00\x22Exif\x00\x00"); out.push_bytes(only_turn(turn).view_of()) }
+    let i: u64 = 2
+    loop {
+        if i + 2 > raw.len() || raw[i] != 255 { return .None }
+        let m = raw[i + 1].to_u64()
+        if m == 255 { i += 1; continue }
+        // What follows the end is another picture, or a film.
+        if m == 217 { out.push_bytes(b"\xff\xd9"); return .Some(move out) }
+        if i + 4 > raw.len() { return .None }
+        let n = num(raw, i + 2, 2, false)
+        let end = i + 2 + n
+        if n < 2 || end > raw.len() { return .None }
+        if m == 224 && n >= 16 && starts(raw, i + 4, b"JFIF\x00") {
+            out.push_bytes(b"\xff\xe0\x00\x10")
+            out.push_bytes(raw[i + 4..i + 16])
+            out.push_bytes(b"\x00\x00")
+        } else if (m >= 192 && m <= 207) || (m >= 218 && m <= 221) || (m == 226 && starts(raw, i + 4, b"ICC_PROFILE\x00")) || (m == 238 && starts(raw, i + 4, b"Adobe")) {
+            out.push_bytes(raw[i..end])
+        } else if !((m >= 224 && m <= 239) || m == 254) { return .None }
+        i = end
+        if m == 218 {
+            // The picture itself: up to the next mark that is not part of it.
+            while i + 1 < raw.len() && !(raw[i] == 255 && raw[i + 1] != 0 && !(raw[i + 1] >= 208 && raw[i + 1] <= 215)) { i += 1 }
+            out.push_bytes(raw[end..i])
+        }
+    }
+}
+
+priv fn clean_png(raw: [u8]) -> Option<Vec<u8>> {
+    if raw.len() < 8 { return .None }
+    let out = raw[0..8].to_vec()
+    let turn = turn_of(raw)
+    let i: u64 = 8
+    while i + 12 <= raw.len() {
+        let n = num(raw, i, 4, false)
+        if n > raw.len() - i - 12 { return .None }
+        let name = raw[i + 4..i + 8]
+        if turn > 1 && std.bytes.eq(name, b"IDAT") { chunk(mut out, "eXIf", only_turn(turn).view_of()); turn = 1 }
+        for k in ["IHDR", "PLTE", "tRNS", "IDAT", "IEND", "gAMA", "cHRM", "sRGB", "iCCP", "cICP", "mDCV", "cLLI", "sBIT", "bKGD", "pHYs", "acTL", "fcTL", "fdAT"] {
+            if std.bytes.eq(name, std.bytes.of_str(k).view_of()) { out.push_bytes(raw[i..i + 12 + n]) }
+        }
+        if std.bytes.eq(name, b"IEND") { return .Some(move out) }
+        i += 12 + n
+    }
+    .None
+}
+
+priv fn clean_webp(raw: [u8]) -> Option<Vec<u8>> {
+    if raw.len() < 12 { return .None }
+    let body: Vec<u8> = []
+    let turn = turn_of(raw)
+    let end = 8 + num(raw, 4, 4, true)
+    if end > raw.len() { return .None }
+    let i: u64 = 12
+    while i + 8 <= end {
+        let n = num(raw, i + 4, 4, true)
+        if n > end - i - 8 { return .None }
+        let name = raw[i..i + 4]
+        if std.bytes.eq(name, b"VP8X") && n >= 10 {
+            body.push_bytes(raw[i..i + 8])
+            // Two of its bits say that there is Exif and XMP.
+            body.push(raw[i + 8] & 0xf3 | (if turn > 1 { 8 } else { 0 }))
+            body.push_bytes(raw[i + 9..i + 8 + n])
+        } else {
+            for k in ["ICCP", "ANIM", "ANMF", "ALPH", "VP8 ", "VP8L"] { if std.bytes.eq(name, std.bytes.of_str(k).view_of()) { body.push_bytes(raw[i..i + 8 + n]) } }
+        }
+        if body.len() & 1 == 1 { body.push(0) }
+        i += 8 + n + (n & 1)
+    }
+    if turn > 1 { body.push_bytes(b"EXIF"); put_le32(mut body, 26); body.push_bytes(only_turn(turn).view_of()) }
+    let out = b"RIFF".to_vec()
+    put_le32(mut out, 4 + body.len())
+    out.push_bytes(b"WEBP")
+    out.push_bytes(body.view_of())
+    .Some(move out)
+}

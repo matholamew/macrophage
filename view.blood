@@ -296,7 +296,7 @@ priv fn converting(b: Book, sure: bool, mut v: ui.View<Msg>) {
         }
     }
     rule(mut v, "r")
-    setting(mut v, "form", "format", match r.form { .Same => "stays the kind of file it was.", .Webp => "smallest files. nearly every app and site opens them.", .Jpg => "opens anywhere. text gets a little soft.", .Png => "opens anywhere and stays sharp." }) { mut v =>
+    setting(mut v, "form", "format", match r.form { .Same => "stays the kind of file it was. heic becomes jpg.", .Webp => "smallest files. nearly every app and site opens them.", .Jpg => "opens anywhere. text gets a little soft.", .Png => "opens anywhere and stays sharp." }) { mut v =>
         choice(mut v, "same", "don't change", r.form == .Same, .Shape(.Same))
         choice(mut v, "webp", "webp", r.form == .Webp, .Shape(.Webp))
         choice(mut v, "jpg", "jpg", r.form == .Jpg, .Shape(.Jpg))

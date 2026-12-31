@@ -21,7 +21,7 @@ jobs:
       - name: Install libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-19 lld-19 pkg-config patchelf libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libsystemd-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev xvfb mesa-vulkan-drivers dbus
+          sudo apt-get install -y clang-19 lld-19 pkg-config patchelf libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libsystemd-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libheif1 libheif-plugin-libde265 xvfb mesa-vulkan-drivers dbus
           curl -fsSL -o "$RUNNER_TEMP/wgpu.zip" https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip
           echo "$WGPU_SHA256  $RUNNER_TEMP/wgpu.zip" | sha256sum -c
           sudo unzip -q "$RUNNER_TEMP/wgpu.zip" 'include/*' 'lib/*.so' -d /usr/local
@@ -57,6 +57,8 @@ jobs:
       - run: .\build-windows.ps1
       - uses: actions/upload-artifact@v4
         with: { name: macrophage-windows, path: build/Macrophage }
+      - name: Say what is missing to open HEIC
+        run: powershell -ExecutionPolicy Bypass -File tests/heic.ps1 -Exe build\Macrophage\Macrophage.exe -Missing
       - name: Take screenshots that are only copied
         run: powershell -STA -ExecutionPolicy Bypass -File tests/copied.ps1
       - name: Use it on the desktop
@@ -78,6 +80,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: windows-desktop-test, path: build/test }
+
+  # GitHub's Windows Server cannot open HEIC. This Windows 11 has the parts from the Store, and runs the same program.
+  windows-heic:
+    needs: windows
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: macrophage-windows, path: build/Macrophage }
+      - run: powershell -ExecutionPolicy Bypass -File tests/heic.ps1 -Exe build\Macrophage\Macrophage.exe
 
   # Minutes on a Mac cost ten times as much, so this one runs only for main, or by hand.
   mac:
@@ -129,7 +142,7 @@ jobs:
 
   # The only job that can read the secrets. It builds nothing and runs nobody else's actions.
   release:
-    needs: [version, linux, windows, mac]
+    needs: [version, linux, windows, windows-heic, mac]
     if: needs.version.outputs.release == 'yes'
     runs-on: macos-15
     timeout-minutes: 15

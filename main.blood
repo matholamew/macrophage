@@ -200,7 +200,7 @@ struct App {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, Cell, crypto.Unaudited } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, Cell, Codec, crypto.Unaudited } {
         let args = std.os.args()
         let home = try { std.os.env(if on_windows() { "USERPROFILE" } else { "HOME" })? } catch { _ => return say("macrophage: no home folder", 2) }
         let dir = settings_in(home)
@@ -266,12 +266,12 @@ fn say(text: str, code: u8) -> u8 needs { std.sys.Stdio } {
 }
 
 /// Reads the file, converts it, and writes the result under a name that is not taken. The original is only read.
-fn convert(j: Job) -> Done needs { std.sys.Fs } {
+fn convert(j: Job) -> Done needs { std.sys.Fs, Codec } {
     try {
         // Undoing the first marks brings back what was there before them.
         if j.rounds.len() == 0 { if j.first is .Some(f) { if std.sys.Fs.exists(f.path)? { return f.clone() } } }
         let raw = std.sys.Fs.read(j.path)?
-        let meal = digest_marked(raw.view_of(), j.recipe, j.rounds)?
+        let meal = digest_photo(raw.view_of(), open_photo(raw.view_of())?, j.recipe, j.rounds)?
         std.sys.Fs.make_dir_all(j.into)?
         let word = rounds_word(j.rounds)
         let name = if j.first is .Some(_) && word != "" { "${j.name} $word" } else { j.name.clone() }
@@ -282,11 +282,19 @@ fn convert(j: Job) -> Done needs { std.sys.Fs } {
         Done { path: out, was: raw.len(), now: meal.bytes.len(), why: "", w: meal.w, h: meal.h }
     } catch {
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Done { path: "", was: 0, now: 0, why: "can't read that kind of file" }
+        NoReader.File => Done { path: "", was: 0, now: 0, why: no_reader(.File) }
+        NoReader.Film => Done { path: "", was: 0, now: 0, why: no_reader(.Film) }
         _ => Done { path: "", was: 0, now: 0, why: "can't open that file, or save the result" }
     }
 }
 
-fn run(move a: App, at: Option<Seat>) -> End needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks, ui.WindowHost, crypto.Crypto, Cell } {
+/// What to do about a computer that cannot read HEIC. A Mac always can.
+priv fn no_reader(what: NoReader) -> str {
+    if on_linux() { return "heic needs the package libheif-plugin-libde265" }
+    "heic needs \"${if what == .Film { "HEVC Video" } else { "HEIF Image" }} Extensions\" from the store"
+}
+
+fn run(move a: App, at: Option<Seat>) -> End needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks, ui.WindowHost, crypto.Crypto, Cell, Codec } {
     let jobs = std.sync.Channel.new<Job>(4)
     let done = std.sync.Channel.new<Done>(4)
     let prints = std.sync.Channel.new<Print>(8)
@@ -315,7 +323,7 @@ fn run(move a: App, at: Option<Seat>) -> End needs { std.sys.Fs, std.sys.Stdio, 
 }
 
 /// Sleeps until there is a picture to convert. Ends when the window goes.
-fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, prints: std.sync.Channel<Print>) needs { std.sys.Fs } {
+fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, prints: std.sync.Channel<Print>) needs { std.sys.Fs, Codec } {
     loop {
         let j = try { jobs.recv()? } catch { _ => return }
         if j.task == .Peek { let _ = done.try_send(peek(j, prints)); continue }
@@ -328,9 +336,10 @@ fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, prints: std.s
 }
 
 /// Sends the picture as its marks have left it, to be marked up further.
-fn peek(j: Job, prints: std.sync.Channel<Print>) -> Done needs { std.sys.Fs } {
+fn peek(j: Job, prints: std.sync.Channel<Print>) -> Done needs { std.sys.Fs, Codec } {
     try {
-        let whole = mark_up(image.decode(std.sys.Fs.read(j.path)?.view_of(), image.Caps.default())?, j.rounds)?
+        let p = open_photo(std.sys.Fs.read(j.path)?.view_of())?
+        let whole = mark_up(move p.img, j.rounds)?
         let (w, h) = (whole.w.to_u64(), whole.h.to_u64())
         let sent = prints.try_send(Print { slot: 4, img: within(move whole, 1800)?, png: [], w, h }) is .Ok(_)
         Done { path: "", was: 0, now: 0, why: if sent { "" } else { "can't open that picture" } }
@@ -341,8 +350,11 @@ fn peek(j: Job, prints: std.sync.Channel<Print>) -> Done needs { std.sys.Fs } {
 fn Job.food(j: Job) -> str { if j.old != "" { j.old.clone() } else { j.path.clone() } }
 
 /// The picture in a file, made smaller when it is larger than `most` either way.
-fn thumb(path: str, most: u32) -> Option<image.Image> needs { std.sys.Fs } {
-    try { .Some(within(image.decode(std.sys.Fs.read(path)?.view_of(), image.Caps.default())?, most)?) } catch { _ => .None }
+fn thumb(path: str, most: u32) -> Option<image.Image> needs { std.sys.Fs, Codec } {
+    try {
+        let p = open_photo(std.sys.Fs.read(path)?.view_of())?
+        .Some(within(move p.img, most)?)
+    } catch { _ => .None }
 }
 
 fn within(move p: image.Image, most: u32) -> image.Image fails { image.Error } {
@@ -351,10 +363,11 @@ fn within(move p: image.Image, most: u32) -> image.Image fails { image.Error } {
     image.resize(p, std.num.max<u32>(1, p.w * most / big), std.num.max<u32>(1, p.h * most / big))?
 }
 
-fn print_result(path: str, prints: std.sync.Channel<Print>) needs { std.sys.Fs } {
+fn print_result(path: str, prints: std.sync.Channel<Print>) needs { std.sys.Fs, Codec } {
     try {
         let raw = std.sys.Fs.read(path)?
-        let whole = image.decode(raw.view_of(), image.Caps.default())?
+        let p = open_photo(raw.view_of())?
+        let whole = move p.img
         let _ = prints.try_send(Print { slot: 2, img: within(whole.clone(), 1024)?, png: [] })
         let png: Vec<u8> = if on_windows() { [] } else if path.ends_with(".png") { move raw } else { image.png_encode(whole)? }
         let _ = prints.try_send(Print { slot: 3, img: move whole, png: move png })

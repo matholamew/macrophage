@@ -1143,3 +1143,62 @@ int32_t mg_login(int32_t on) {
     if (on == 0) RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, L"Macrophage");
     return RegGetValueW(HKEY_CURRENT_USER, kRun, L"Macrophage", RRF_RT_REG_SZ, NULL, NULL, NULL) == ERROR_SUCCESS;
 }
+
+// ---- HEIC, the photos of an iPhone ----
+
+typedef struct { uint8_t *px, *icc; size_t n, m; } Photo;
+
+// Windows reads them with two parts from its Store: one for the file, one for the HEVC film frames in it.
+uint64_t mg_photo_open(const uint8_t *p, size_t n, uint64_t most, uint32_t *about, size_t an) {
+    if (an < 4 || n > 0x7fffffff) return 0;
+    IWICImagingFactory *f = pictures();
+    IWICStream *s = NULL;
+    IWICBitmapDecoder *d = NULL;
+    IWICBitmapFrameDecode *one = NULL;
+    IWICBitmapSource *rgba = NULL;
+    IWICColorContext *c = NULL;
+    Photo *out = NULL;
+    UINT w = 0, h = 0, m = 0, many = 0;
+    about[0] = 0;
+    if (!f || FAILED(IWICImagingFactory_CreateStream(f, &s)) || FAILED(IWICStream_InitializeFromMemory(s, (BYTE *)p, (DWORD)n))) goto end;
+    HRESULT hr = IWICImagingFactory_CreateDecoderFromStream(f, (IStream *)s, NULL, WICDecodeMetadataCacheOnDemand, &d);
+    // Is it the file, or can nothing here open such files?
+    if (FAILED(hr) && FAILED(IWICImagingFactory_CreateDecoder(f, &GUID_ContainerFormatHeif, NULL, &d))) about[0] = 2;
+    if (SUCCEEDED(hr)) hr = IWICBitmapDecoder_GetFrame(d, 0, &one);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameDecode_GetSize(one, &w, &h);
+    if (SUCCEEDED(hr) && (!w || !h || (uint64_t)w * h > most)) goto end;
+    if (SUCCEEDED(hr)) hr = WICConvertBitmapSource(&GUID_WICPixelFormat32bppRGBA, (IWICBitmapSource *)one, &rgba);
+    if (SUCCEEDED(hr)) {
+        out = calloc(1, sizeof *out);
+        out->n = (size_t)w * h * 4;
+        out->px = malloc(out->n);
+        hr = out->px ? IWICBitmapSource_CopyPixels(rgba, NULL, w * 4, (UINT)out->n, out->px) : E_OUTOFMEMORY;
+    }
+    if (FAILED(hr)) {
+        if ((uint32_t)hr == 0xC00D5212) about[0] = 1;   // MF_E_TOPO_CODEC_NOT_FOUND: no reader for HEVC
+        if (out) { free(out->px); free(out); out = NULL; }
+        goto end;
+    }
+    if (SUCCEEDED(IWICImagingFactory_CreateColorContext(f, &c)) && SUCCEEDED(IWICBitmapFrameDecode_GetColorContexts(one, 1, &c, &many)) && many) {
+        WICColorContextType kind = WICColorContextUninitialized;
+        if (SUCCEEDED(IWICColorContext_GetType(c, &kind)) && kind == WICColorContextProfile && SUCCEEDED(IWICColorContext_GetProfileBytes(c, 0, NULL, &m)) && m && m < 4000000
+            && (out->icc = malloc(m)) && SUCCEEDED(IWICColorContext_GetProfileBytes(c, m, out->icc, &m))) out->m = m;
+    }
+    // It comes upright: Windows has turned it as the file says.
+    about[0] = w; about[1] = h; about[2] = 1; about[3] = (uint32_t)out->m;
+end:
+    if (c) IWICColorContext_Release(c);
+    if (rgba) IWICBitmapSource_Release(rgba);
+    if (one) IWICBitmapFrameDecode_Release(one);
+    if (d) IWICBitmapDecoder_Release(d);
+    if (s) IWICStream_Release(s);
+    if (f) IWICImagingFactory_Release(f);
+    return (uint64_t)(uintptr_t)out;
+}
+
+void mg_photo_take(uint64_t photo, uint8_t *px, size_t n, uint8_t *icc, size_t m) {
+    Photo *o = (Photo *)(uintptr_t)photo;
+    if (o->n) memcpy(px, o->px, MIN(n, o->n));
+    if (o->m) memcpy(icc, o->icc, MIN(m, o->m));
+    free(o->px); free(o->icc); free(o);
+}

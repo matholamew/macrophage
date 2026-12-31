@@ -4,6 +4,7 @@
 // stay on top of the others. The cell is drawn off screen by wgpu, which Blood needs anyway.
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -556,7 +557,7 @@ static char *from_uri(const char *u, size_t n) {
 
 static bool is_picture(const char *path) {
     const char *dot = strrchr(path, '.');
-    static const char *const known[] = { "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "tga", "qoi" };
+    static const char *const known[] = { "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "tga", "qoi", "heic", "heif" };
     for (size_t i = 0; dot && i < sizeof known / sizeof *known; i++) if (!strcasecmp(dot + 1, known[i])) return true;
     return false;
 }
@@ -1427,4 +1428,79 @@ int32_t mg_login(int32_t on) {
     int32_t is = !access(at, F_OK);
     free(dir); free(at);
     return is;
+}
+
+// ---- HEIC, the photos of an iPhone ----
+
+// Ubuntu's own libheif reads them. It is looked up when the first one comes, so that the app starts
+// without it. These are the parts of its interface that are used; they have not changed since 1.4.
+typedef struct { int code, sub; const char *message; } HeifError;
+typedef struct { uint8_t version, as_stored; void *start, *step, *end, *ctx; uint8_t to_8_bits; } HeifHow;
+enum { HEIF_NO_READER = 4, HEIF_RGB = 1, HEIF_RGBA = 11, HEIF_INTERLEAVED = 10 };
+#define HEIF_CALLS(X) \
+    X(void *, context_alloc, (void)) X(void, context_free, (void *)) \
+    X(HeifError, context_read_from_memory_without_copy, (void *, const void *, size_t, const void *)) \
+    X(HeifError, context_get_primary_image_handle, (void *, void **)) X(void, image_handle_release, (const void *)) \
+    X(int, image_handle_get_width, (const void *)) X(int, image_handle_get_height, (const void *)) \
+    X(size_t, image_handle_get_raw_color_profile_size, (const void *)) X(HeifError, image_handle_get_raw_color_profile, (const void *, void *)) \
+    X(HeifHow *, decoding_options_alloc, (void)) X(void, decoding_options_free, (HeifHow *)) \
+    X(HeifError, decode_image, (const void *, void **, int, int, const HeifHow *)) X(void, image_release, (const void *)) \
+    X(int, image_get_width, (const void *, int)) X(int, image_get_height, (const void *, int)) \
+    X(const uint8_t *, image_get_plane_readonly, (const void *, int, int *))
+#define HEIF_DECLARE(R, name, args) static R (*heif_##name) args;
+HEIF_CALLS(HEIF_DECLARE)
+static bool g_heif;
+static void find_heif(void) {
+    void *so = dlopen("libheif.so.1", RTLD_NOW | RTLD_LOCAL);
+    HeifError (*init)(void *) = so ? (HeifError (*)(void *))dlsym(so, "heif_init") : NULL;
+    g_heif = so != NULL;
+#define HEIF_FIND(R, name, args) if (so && !(heif_##name = (R (*) args)dlsym(so, "heif_" #name))) g_heif = false;
+    HEIF_CALLS(HEIF_FIND)
+    // Newer ones load their readers here, older ones have them built in.
+    if (g_heif && init) init(NULL);
+}
+
+typedef struct { uint8_t *px, *icc; size_t n, m; } Photo;
+
+uint64_t mg_photo_open(const uint8_t *p, size_t n, uint64_t most, uint32_t *about, size_t an) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, find_heif);
+    if (an < 4) return 0;
+    about[0] = g_heif ? 0 : 2;
+    if (!g_heif) return 0;
+    void *ctx = heif_context_alloc(), *one = NULL, *img = NULL;
+    HeifHow *how = NULL;
+    Photo *out = NULL;
+    if (heif_context_read_from_memory_without_copy(ctx, p, n, NULL).code || heif_context_get_primary_image_handle(ctx, &one).code) goto end;
+    int w = heif_image_handle_get_width(one), h = heif_image_handle_get_height(one), row = 0;
+    if (w < 1 || h < 1 || (uint64_t)w * (uint64_t)h > most) goto end;
+    how = heif_decoding_options_alloc();
+    if (how && how->version >= 2) how->to_8_bits = 1;
+    HeifError e = heif_decode_image(one, &img, HEIF_RGB, HEIF_RGBA, how);
+    if (e.code) { if (e.code == HEIF_NO_READER) about[0] = 1; goto end; }
+    // It comes upright: libheif has turned and cut it as the file says.
+    w = heif_image_get_width(img, HEIF_INTERLEAVED); h = heif_image_get_height(img, HEIF_INTERLEAVED);
+    const uint8_t *from = heif_image_get_plane_readonly(img, HEIF_INTERLEAVED, &row);
+    if (!from || w < 1 || h < 1 || row < w * 4 || (uint64_t)w * (uint64_t)h > most) goto end;
+    out = calloc(1, sizeof *out);
+    out->n = (size_t)w * (size_t)h * 4;
+    out->px = malloc(out->n);
+    if (!out->px) { free(out); out = NULL; goto end; }
+    for (int y = 0; y < h; y++) memcpy(out->px + (size_t)y * (size_t)w * 4, from + (size_t)y * (size_t)row, (size_t)w * 4);
+    size_t m = heif_image_handle_get_raw_color_profile_size(one);
+    if (m && m < 4000000 && (out->icc = malloc(m)) && !heif_image_handle_get_raw_color_profile(one, out->icc).code) out->m = m;
+    about[0] = (uint32_t)w; about[1] = (uint32_t)h; about[2] = 1; about[3] = (uint32_t)out->m;
+end:
+    if (how) heif_decoding_options_free(how);
+    if (img) heif_image_release(img);
+    if (one) heif_image_handle_release(one);
+    heif_context_free(ctx);
+    return (uint64_t)(uintptr_t)out;
+}
+
+void mg_photo_take(uint64_t photo, uint8_t *px, size_t n, uint8_t *icc, size_t m) {
+    Photo *o = (Photo *)(uintptr_t)photo;
+    if (o->n) memcpy(px, o->px, MIN(n, o->n));
+    if (o->m) memcpy(icc, o->icc, MIN(m, o->m));
+    free(o->px); free(o->icc); free(o);
 }

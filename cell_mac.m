@@ -271,7 +271,7 @@ void mg_drags(int32_t on) {
         NSPasteboard *b = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
         if (b.changeCount == g_drag_seen) return;
         g_drag_seen = b.changeCount;
-        NSSet *known = [NSSet setWithArray:@[@"png", @"jpg", @"jpeg", @"webp", @"gif", @"bmp", @"tif", @"tiff", @"tga", @"qoi"]];
+        NSSet *known = [NSSet setWithArray:@[@"png", @"jpg", @"jpeg", @"webp", @"gif", @"bmp", @"tif", @"tiff", @"tga", @"qoi", @"heic", @"heif"]];
         for (NSURL *f in files_on(b)) if ([known containsObject:f.pathExtension.lowercaseString]) { post(@"drag"); return; }
     }];
 }
@@ -540,3 +540,57 @@ int64_t mg_poll(uint8_t *out, size_t cap) {
 int64_t mg_error(uint8_t *out, size_t cap) { @autoreleasepool { return give(g_error, out, cap); } }
 
 uint64_t mg_frames(void) { return atomic_load(&g_frames); }
+
+// ---- HEIC, the photos of an iPhone ----
+
+typedef struct { uint8_t *px, *icc; size_t n, m; } Photo;
+
+uint64_t mg_photo_open(const uint8_t *p, size_t n, uint64_t most, uint32_t *about, size_t an) {
+    if (an < 4) return 0;
+    about[0] = 0;
+    @autoreleasepool {
+        CFDataRef bytes = CFDataCreateWithBytesNoCopy(NULL, p, (CFIndex)n, kCFAllocatorNull);
+        CGImageSourceRef src = CGImageSourceCreateWithData(bytes, NULL);
+        size_t at = src ? CGImageSourceGetPrimaryImageIndex(src) : 0;
+        NSDictionary *said = src ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, at, NULL)) : nil;
+        uint64_t w = [said[(id)kCGImagePropertyPixelWidth] unsignedLongLongValue], h = [said[(id)kCGImagePropertyPixelHeight] unsignedLongLongValue];
+        CGImageRef img = w && h && w <= 65535 && h <= 65535 && w * h <= most ? CGImageSourceCreateImageAtIndex(src, at, (__bridge CFDictionaryRef)@{ (id)kCGImageSourceShouldCache: @NO }) : NULL;
+        Photo *o = NULL;
+        if (img) {
+            w = CGImageGetWidth(img); h = CGImageGetHeight(img);
+            // The colours stay as they are, and their profile goes along.
+            CGColorSpaceRef own = CGImageGetColorSpace(img), space = own && CGColorSpaceGetModel(own) == kCGColorSpaceModelRGB && CGColorSpaceSupportsOutput(own) ? CGColorSpaceRetain(own) : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            NSData *icc = CFBridgingRelease(CGColorSpaceCopyICCData(space));
+            CGImageAlphaInfo a = CGImageGetAlphaInfo(img);
+            BOOL clear = a != kCGImageAlphaNone && a != kCGImageAlphaNoneSkipFirst && a != kCGImageAlphaNoneSkipLast;
+            o = calloc(1, sizeof *o);
+            o->n = w * h * 4;
+            o->px = calloc(1, o->n);
+            CGContextRef c = o->px ? CGBitmapContextCreate(o->px, w, h, 8, w * 4, space, (CGBitmapInfo)(clear ? kCGImageAlphaPremultipliedLast : kCGImageAlphaNoneSkipLast)) : NULL;
+            if (c) {
+                CGContextDrawImage(c, CGRectMake(0, 0, w, h), img);
+                CGContextRelease(c);
+                for (size_t i = 0; i < o->n; i += 4) {
+                    uint32_t s = clear ? o->px[i + 3] : 255;
+                    o->px[i + 3] = (uint8_t)s;
+                    if (s && s < 255) for (int k = 0; k < 3; k++) o->px[i + (size_t)k] = (uint8_t)MIN(255u, (o->px[i + (size_t)k] * 255u + s / 2) / s);
+                }
+                if (icc.length && icc.length < 4000000 && (o->icc = malloc(icc.length))) { memcpy(o->icc, icc.bytes, icc.length); o->m = icc.length; }
+                uint32_t turn = [said[(id)kCGImagePropertyOrientation] unsignedIntValue];
+                about[0] = (uint32_t)w; about[1] = (uint32_t)h; about[2] = turn ? turn : 1; about[3] = (uint32_t)o->m;
+            } else { free(o->px); free(o); o = NULL; }
+            CGColorSpaceRelease(space);
+            CGImageRelease(img);
+        }
+        if (src) CFRelease(src);
+        CFRelease(bytes);
+        return (uint64_t)(uintptr_t)o;
+    }
+}
+
+void mg_photo_take(uint64_t photo, uint8_t *px, size_t n, uint8_t *icc, size_t m) {
+    Photo *o = (Photo *)(uintptr_t)photo;
+    if (o->n) memcpy(px, o->px, MIN(n, o->n));
+    if (o->m) memcpy(icc, o->icc, MIN(m, o->m));
+    free(o->px); free(o->icc); free(o);
+}

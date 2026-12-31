@@ -1,0 +1,168 @@
+namespace macrophage
+
+priv fn numbered(w: u32, h: u32) -> image.Image {
+    let px: Vec<u8> = []
+    for i in 0..w * h { for c in [i.to_u8(), 7, 9, 255] { px.push(c) } }
+    image.Image { w, h, pixels: move px }
+}
+
+test "a picture is turned the way Exif says, all eight of them" {
+    // Three wide and two high: 0 1 2 over 3 4 5.
+    let want: [[u8; 6]; 8] = [[0, 1, 2, 3, 4, 5], [2, 1, 0, 5, 4, 3], [5, 4, 3, 2, 1, 0], [3, 4, 5, 0, 1, 2], [0, 3, 1, 4, 2, 5], [3, 0, 4, 1, 5, 2], [5, 2, 4, 1, 3, 0], [2, 5, 1, 4, 0, 3]]
+    for t in 1..9u64 {
+        let p = upright(numbered(3, 2), t)
+        assert p.w == (if t > 4 { 2 } else { 3 }) && p.h == (if t > 4 { 3 } else { 2 })
+        for i in 0..6u64 { assert p.pixels[i * 4] == want[t - 1][i] && p.pixels[i * 4 + 3] == 255 }
+    }
+}
+
+/// What a phone writes beside a picture: how it is turned (6), its maker, and the place.
+priv const PLACE: str = "GPS 40.4461 N 79.9822 W"
+priv fn told(turn: u8) -> Vec<u8> {
+    let v = b"MM\x00*\x00\x00\x00\x08\x00\x02\x01\x0f\x00\x02\x00\x00\x00\x17\x00\x00\x00\x26\x01\x12\x00\x03\x00\x00\x00\x01\x00".to_vec()
+    v.push(turn)
+    v.push_bytes(b"\x00\x00\x00\x00\x00\x00")
+    v.push_bytes(std.bytes.of_str(PLACE).view_of())
+    v
+}
+priv fn says(b: [u8], words: str) -> bool {
+    let w = std.bytes.of_str(words)
+    for i in 0..b.len() { if i + w.len() <= b.len() && std.bytes.eq(b[i..i + w.len()], w.view_of()) { return true } }
+    false
+}
+priv fn be16(mut v: Vec<u8>, n: u64) { v.push((n >> 8).to_u8()); v.push((n & 255).to_u8()) }
+
+/// The picture as a file of each kind, with the place in every part of it that can hold words, and more after its end.
+priv fn with_place(f: Form, turn: u8) -> Vec<u8> fails { image.Error } {
+    let icc: Vec<u8> = std.Vec.filled<u8>(400, 5)
+    let img = numbered(24, 10)
+    let out: Vec<u8> = []
+    let exif = told(turn)
+    if f == .Jpg {
+        // Rough, so that writing it again makes it larger and the same picture has to be handed back.
+        let j = with_kept(image.jpeg_encode(img, 20)?, .Jpg, Kept { icc }, 24, 10, false)
+        out.push_bytes(b"\xff\xd8\xff\xe1")
+        be16(mut out, exif.len() + 8)
+        out.push_bytes(b"Exif\x00\x00")
+        out.push_bytes(exif.view_of())
+        for m in [0xe1u8, 0xed, 0xfe, 0xe2, 0xef] { out.push(255); out.push(m); be16(mut out, PLACE.len() + 2); out.push_bytes(std.bytes.of_str(PLACE).view_of()) }
+        out.push_bytes(j.view_of()[2..j.len()])
+    } else if f == .Png {
+        let p = with_kept(png_small(img) ?? [], .Png, Kept { icc }, 24, 10, false)
+        out.push_bytes(p.view_of()[0..p.len() - 12])
+        chunk(mut out, "eXIf", exif.view_of())
+        for n in ["tEXt", "iTXt", "zTXt", "tIME", "prVt"] { chunk(mut out, n, std.bytes.of_str(PLACE).view_of()) }
+        out.push_bytes(p.view_of()[p.len() - 12..p.len()])
+    } else {
+        let p = with_kept(image.webp_encode(img)?, .Webp, Kept { icc }, 24, 10, false)
+        for (n, body) in [("EXIF", exif.clone()), ("XMP ", std.bytes.of_str(PLACE)), ("GPSx", std.bytes.of_str(PLACE))] {
+            p.push_bytes(std.bytes.of_str(n).view_of())
+            put_le32(mut p, body.len())
+            p.push_bytes(body.view_of())
+            if body.len() & 1 == 1 { p.push(0) }
+        }
+        out.push_bytes(b"RIFF")
+        put_le32(mut out, p.len() - 8)
+        out.push_bytes(p.view_of()[8..p.len()])
+        out[20] = out[20] | 12
+    }
+    // Blood does not open a PNG with more after its end.
+    if f != .Png { out.push_bytes(std.bytes.of_str(PLACE).view_of()) }
+    out
+}
+
+test "a picture that is handed back keeps its pixels, its colours and its turn, and forgets the place" {
+    for f in [Form.Jpg, Form.Png, Form.Webp] {
+        for turn in [1u8, 6, 3] {
+            let raw = with_place(f, turn)?
+            assert says(raw.view_of(), PLACE) && turn_of(raw.view_of()) == turn.to_u64()
+            let .Some(c) = clean(raw.view_of(), f) else { assert false; return }
+            assert !says(c.view_of(), "GPS") && !says(c.view_of(), "40.4461")
+            assert turn_of(c.view_of()) == turn.to_u64() && kept(c.view_of(), f).icc == kept(raw.view_of(), f).icc && kept(c.view_of(), f).icc.len() == 400
+            assert image.decode(c.view_of(), image.Caps.default())?.pixels == image.decode(raw.view_of(), image.Caps.default())?.pixels
+            // Clean already: nothing changes any more.
+            assert (clean(c.view_of(), f) ?? Vec.new<u8>()) == c
+        }
+    }
+}
+
+test "the place is gone whatever the blood type, and the picture stands upright" {
+    for f in [Form.Jpg, Form.Png, Form.Webp] {
+        let raw = with_place(f, 6)?
+        for to in [Form.Same, Form.Jpg, Form.Png, Form.Webp] { for shrink in 0..3u64 { for size in [100u64, 50] {
+            let m = digest(raw.view_of(), Recipe { form: to, shrink, size, quality: 100 })?
+            assert !says(m.bytes.view_of(), "GPS")
+            // As it is seen, turned pixels or a mark that says so.
+            let p = open_plain(m.bytes.view_of())?
+            assert p.img.w.to_u64() == 10 * size / 100 && p.img.h.to_u64() == 24 * size / 100
+            assert m.w == p.img.w.to_u64() && m.h == p.img.h.to_u64()
+            assert p.keep.icc.len() == 400
+        } } }
+    }
+}
+
+test "a file that is cut off or damaged is never handed back as it was" {
+    for f in [Form.Jpg, Form.Png, Form.Webp] {
+        let raw = with_place(f, 6)?
+        let whole = raw.len() - (if f == .Png { 0 } else { PLACE.len() })
+        for cut in 0..whole {
+            if clean(raw.view_of()[0..cut], f) is .Some(c) { assert !says(c.view_of(), "GPS") }
+            let _ = turn_of(raw.view_of()[0..cut])
+            let _ = kept(raw.view_of()[0..cut], f)
+        }
+        for i in 0..whole {
+            let bad = raw.clone()
+            bad[i] = bad[i] ^ 0xff
+            let _ = clean(bad.view_of(), f)
+            let _ = turn_of(bad.view_of())
+        }
+    }
+}
+
+test "a large colour profile fits in a JPG, in parts" {
+    let icc: Vec<u8> = []
+    for i in 0..150_000u64 { icc.push((i % 251).to_u8()) }
+    let j = with_kept(image.jpeg_encode(numbered(24, 10), 80)?, .Jpg, Kept { icc: icc.clone() }, 24, 10, false)
+    assert kept(j.view_of(), .Jpg).icc == icc && image.decode(j.view_of(), image.Caps.default())?.w == 24
+}
+
+// Red and green over blue and white, 96 by 64, in Display P3. Stored on its side, with Exif that says so too:
+// the file's own turn counts, and doing both would be wrong. Made with libheif.
+priv const SIDEWAYS: str = "0000001c6674797068656963000000006d696631686569636d696166000003b26d657461000000000000002168646c72000000000000000070696374000000000000000000000000000000000e7069746d00000000000100000034696c6f63000000004440000200010000000003d6000100000000000000ea00020000000004c0000100000000000000a20000003869696e6600000000000200000015696e66650200000000010000687663310000000015696e666502000001000200004578696600000002f169707270000002d16970636f00000078687663430103700000000000000000001ef000fcfdf8f800000f03200001001840010c01ffff03700000030090000003000003001eba0240210001002b42010103700000030090000003000003001ea020818596ea4929ae6e021a0c08000003000800000300084022000100074401c172b0224000000014697370650000000000000040000000600000000969726f740300000224636f6c7270726f66000002186170706c040000006d6e74725247422058595a2007e600010001000000000000616373704150504c000000004150504c000000000000000000000000000000000000f6d6000100000000d32d6170706cecfda38e388547c36db4bd4f7ada182f000000000000000000000000000000000000000000000000000000000000000a64657363000000fc00000030637072740000012c00000050777470740000017c000000147258595a00000190000000146758595a000001a4000000146258595a000001b80000001472545243000001cc0000002063686164000001ec0000002c62545243000001cc0000002067545243000001cc000000206d6c756300000000000000010000000c656e5553000000140000001c0044006900730070006c006100790020005000336d6c756300000000000000010000000c656e5553000000340000001c0043006f00700079007200690067006800740020004100700070006c006500200049006e0063002e002c0020003200300032003258595a20000000000000f6d5000100000000d32c58595a2000000000000083df00003dbfffffffbb58595a200000000000004abf0000b13700000ab958595a2000000000000028380000110b0000c8b9706172610000000000030000000266660000f2a700000d59000013d000000a5b736633320000000000010c42000005defffff326000007930000fd90fffffba2fffffda3000003dc0000c06e000000107069786900000000030808080000001869706d61000000000000000100010581020304050000001a69726566000000000000000e63647363000200010001000001946d646174000000e62801af06385afcfb574fbfffff4f9cffffe320a6c257fb6049e97f6faeeb3f9a069612e7eafd6c60f8f0ac7adfacfc957132dfaf296c18a85608681247c016b434f6efd2d1fe4aacf74a421084feebaadc00d90a20b045f8c4e5d2f0d8ac9c4b2bae4874a1c03b3c278168330dd6bd460b2d36bf3653adedc7e56307203fbe4ea04afea4d587ee101ffe00322ebc3836d9aa52806fbc499218acdf42cf2dd9eca4b4b6584b33cf0f8424d6a1351faa630cd5cd84f2951ee9853076a86a21f75276135658c59329c80f900983f5902601d4407f3a53a39544261a02f590bc3cd3bbcfe87952e0000000004d4d002a000000080003010f00020000000600000032011200030000000100060000882500040000000100000038000000004170706c6500000400010002000000024e00000000020005000000030000006e0003000200000002570000000004000500000003000000860000000000000028000000010000001a000000010000002e000000010000004f000000010000003a000000010000003800000001"
+priv fn from_hex(s: str) -> Vec<u8> {
+    let b = std.bytes.of_str(s)
+    let out: Vec<u8> = []
+    for i in 0..b.len() / 2 {
+        let v: u64 = 0
+        for k in 0..2u64 { let c = b[i * 2 + k].to_u64(); v = v * 16 + (if c > 96 { c - 87 } else { c - 48 }) }
+        out.push(v.to_u8())
+    }
+    out
+}
+
+test "HEIC opens upright, with its colours, and becomes any other kind" {
+    provide { Codec } {
+        let raw = from_hex(SIDEWAYS)
+        assert is_heic(raw.view_of()) && eatable("IMG_0001.HEIC")
+        let p = try { open_photo(raw.view_of())? } catch {
+            // GitHub's Windows Server has no reader for HEIC; `tests/heic.ps1` tries it on a Windows 11 that does.
+            NoReader.File | NoReader.Film => { assert on_windows(); return }
+            _ => { assert false; return }
+        }
+        assert p.img.w == 96 && p.img.h == 64 && p.heic
+        for (x, y, r, g, b) in [(12u64, 12u64, 220i64, 30i64, 30i64), (84, 12, 30, 200, 30), (12, 52, 30, 30, 220), (84, 52, 240, 240, 240)] {
+            let o = (y * 96 + x) * 4
+            let c = p.img.pixels.view_of()
+            assert near(c[o], r) && near(c[o + 1], g) && near(c[o + 2], b) && c[o + 3] == 255
+        }
+        let icc = p.keep.icc.clone()
+        assert icc.len() > 300 && std.bytes.eq(icc.view_of()[36..40], b"acsp")
+        for (f, ext) in [(Form.Same, "jpg"), (Form.Jpg, "jpg"), (Form.Webp, "webp"), (Form.Png, "png")] {
+            let m = digest_photo(raw.view_of(), open_photo(raw.view_of())?, Recipe { form: f }, [])?
+            assert m.ext == ext && m.w == 96 && m.h == 64
+            assert open_plain(m.bytes.view_of())?.keep.icc == icc
+        }
+        for cut in [12u64, 40, 400, raw.len() - 30] { let _ = try { let _ = open_photo(raw.view_of()[0..cut])?; true } catch { _ => false } }
+    }
+}
+priv fn near(a: u8, b: i64) -> bool { let d = a.to_i64() - b; d < 26 && d > -26 }

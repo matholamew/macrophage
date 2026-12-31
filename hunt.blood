@@ -18,7 +18,7 @@ pub fn stem(name: str) -> str {
 
 pub fn eatable(name: str) -> bool {
     let low = name.lower()
-    for e in [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"] { if low.ends_with(e) { return !low.starts_with(".") } }
+    for e in [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif"] { if low.ends_with(e) { return !low.starts_with(".") } }
     false
 }
 

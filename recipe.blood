@@ -70,27 +70,26 @@ pub fn Book.load(text: str) -> Book {
 
 pub struct Meal { bytes: Vec<u8>, ext: str, w: u64, h: u64 }
 
-priv fn starts(b: [u8], sig: [u8]) -> bool {
-    if b.len() < sig.len() { return false }
-    for i in 0..sig.len() { if b[i] != sig[i] { return false } }
-    true
-}
-
 /// Turns the bytes of a picture into the bytes of the result. Never touches a file.
 pub fn digest(raw: [u8], r: Recipe) -> Meal fails { image.Error } { digest_marked(raw, r, [])? }
 
-/// The same, with marks. They go in before anything else, at full size.
-pub fn digest_marked(raw: [u8], r: Recipe, rounds: Vec<Round>) -> Meal fails { image.Error } {
-    let png_sig: [u8; 4] = [137, 80, 78, 71]
-    let jpg_sig: [u8; 2] = [255, 216]
-    let webp_sig: [u8; 4] = [82, 73, 70, 70]
-    let was = if starts(raw, jpg_sig) { Form.Jpg } else if starts(raw, webp_sig) { Form.Webp } else if starts(raw, png_sig) { Form.Png } else { Form.Same }
-    let to = if r.form != .Same { r.form } else if was == .Same { Form.Png } else { was }
-    let src = mark_up(image.decode(raw, image.Caps.default())?, rounds)?
-    let keep = kept(raw, was)
+/// The same, with marks.
+pub fn digest_marked(raw: [u8], r: Recipe, rounds: Vec<Round>) -> Meal fails { image.Error } { digest_photo(raw, open_plain(raw)?, r, rounds)? }
+
+/// The same, for a picture that is open already. The marks go in before anything else, at full size.
+pub fn digest_photo(raw: [u8], move p: Photo, r: Recipe, rounds: Vec<Round>) -> Meal fails { image.Error } {
+    let was = p.was
+    let keep = Kept { icc: p.keep.icc.clone(), phys: p.keep.phys.clone() }
+    // HEIC cannot be written, and a photo is far too large as a PNG.
+    let other = if p.heic && !see_through(p.img) { Form.Jpg } else { Form.Png }
+    let to = if r.form != .Same { r.form } else if was == .Same { other } else { was }
+    let src = mark_up(move p.img, rounds)?
     let full = src.w.to_u64()
     let wide = goal(r.size, full, dots(keep))
     if wide != full { src = narrow(src, wide)? }
+    // For when it is as small as it gets: the same picture rather than a bigger one, without what else is
+    // in its file. Never when it was marked up: `raw` still shows what the marks hide.
+    let same: Option<Vec<u8>> = if rounds.len() == 0 && to == was && wide == full { clean(raw, was) } else { .None }
     let limit = if r.fit == 0 { raw.len() + 1_000_000_000 } else { r.fit * 1000 }
     // First the recipe as it stands, then rougher ones, then fewer pixels, until it fits.
     let tries: Vec<(u64, u64)> = [(r.shrink, r.quality)]
@@ -99,9 +98,7 @@ pub fn digest_marked(raw: [u8], r: Recipe, rounds: Vec<Round>) -> Meal fails { i
     let bytes: Vec<u8> = []
     for t in tries {
         bytes = pack(src, to, t.0, t.1, keep, wide == full)?
-        // Already as small as it gets: hand back the same picture rather than a bigger one. Never when it
-        // was marked up: `raw` still shows what the marks hide.
-        if rounds.len() == 0 && to == was && wide == full && bytes.len() >= raw.len() { bytes = raw.to_vec() }
+        if same is .Some(s) { if bytes.len() >= s.len() { bytes = s.clone() } }
         if bytes.len() <= limit { return Meal { bytes: move bytes, ext: to.word(), w: src.w.to_u64(), h: src.h.to_u64() } }
     }
     let last = tries[tries.len() - 1]
@@ -130,7 +127,7 @@ priv fn dots(k: Kept) -> u64 {
 
 priv fn narrow(src: image.Image, w: u64) -> image.Image fails { image.Error } {
     let h = std.num.max<u64>(1, src.h.to_u64() * w / std.num.max<u64>(1, src.w.to_u64()))
-    image.resize(src, w.to_u32(), h.to_u32())?
+    image.resize_with_cap(src, w.to_u32(), h.to_u32(), MOST)?
 }
 
 priv fn pack(img: image.Image, to: Form, shrink: u64, quality: u64, keep: Kept, whole: bool) -> Vec<u8> fails { image.Error } {

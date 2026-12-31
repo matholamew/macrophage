@@ -382,8 +382,8 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
             if a.options { sh.window_with(.Options, "macrophage settings", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: OPTIONS_W, h: OPTIONS_H }, close: .Hide } }) }
             if a.options { sh.on_close(.Close) }
             if a.mark is .Some(m) {
-                // Windows only gives the keyboard to a window that also comes to the front.
-                sh.window_with(.Mark, "macrophage mark up", ui.app.WindowSpec { kind: .FloatingPanel { size: m.size, origin: .Some(m.origin), focus: if on_windows() { .Activating } else { .NonActivating } } })
+                // Only a Mac gives the keyboard to a window without bringing its app to the front.
+                sh.window_with(.Mark, "macrophage mark up", ui.app.WindowSpec { kind: .FloatingPanel { size: m.size, origin: .Some(m.origin), focus: if on_mac() { .NonActivating } else { .Activating } } })
                 sh.on_close(.Leave)
             }
             if a.showing() { sh.every("tick", std.time.millis(if a.eating is .Some(_) || a.dragging || a.moving() { 16 } else { 33 }), Msg.Tick) }

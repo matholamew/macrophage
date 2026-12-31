@@ -133,6 +133,46 @@ static xcb_window_t find_labels(void) {
     return found;
 }
 
+// The window for marking a picture up is one of Blood's too, and a desktop would put a title bar on it.
+// Blood cannot ask for none, so it is asked here, while Blood is still busy making the window. When
+// that comes too late the bar goes away again.
+static xcb_window_t find_titled(xcb_window_t in, const char *title, int deep) {
+    xcb_window_t found = 0;
+    xcb_query_tree_reply_t *t = xcb_query_tree_reply(g_x, xcb_query_tree(g_x, in), NULL);
+    if (!t) return 0;
+    xcb_window_t *kids = xcb_query_tree_children(t);
+    int n = xcb_query_tree_children_length(t);
+    for (int i = n - 1; i >= 0 && !found; i--) {
+        xcb_get_property_reply_t *name = prop(kids[i], XCB_ATOM_WM_NAME, false);
+        if (name && (size_t)xcb_get_property_value_length(name) == strlen(title) && !memcmp(xcb_get_property_value(name), title, strlen(title))) found = kids[i];
+        free(name);
+        if (!found && deep) found = find_titled(kids[i], title, deep - 1);
+    }
+    free(t);
+    return found;
+}
+
+static void *no_title_bar(void *unused) {
+    (void)unused;
+    static const char kHints[] = "_MOTIF_WM_HINTS";
+    xcb_intern_atom_reply_t *a = xcb_intern_atom_reply(g_x, xcb_intern_atom(g_x, 0, sizeof kHints - 1, kHints), NULL);
+    for (int i = 0; a && i < 500; i++) {
+        xcb_window_t w = find_titled(g_screen->root, "macrophage mark up", i % 50 == 49);
+        if (w) {
+            uint32_t bare[5] = { 2, 0, 0, 0, 0 };   // "decorations" is given, and there are none
+            xcb_change_property(g_x, XCB_PROP_MODE_REPLACE, w, a->atom, a->atom, 32, 5, bare);
+            xcb_flush(g_x);
+            break;
+        }
+        usleep(2000);
+    }
+    free(a);
+    // Waiting for answers may have put events in the queue with nothing to announce them.
+    uint64_t one = 1;
+    (void)!write(g_poke, &one, 8);
+    return NULL;
+}
+
 // Blood's window takes the mouse on Linux, whatever it is told. X11 gives a drag to the window in
 // front, but Ubuntu's own desktop gives it to this one, which knows nothing about files. It would
 // also block what is under the empty parts.
@@ -182,8 +222,11 @@ static void settle(void) {
 }
 void mg_place(int32_t corner) { g_corner = corner; g_replace = true; }
 
-// Where the cell's window is, and the free part of its screen, in points.
+// Where the cell's window is, and the free part of its screen, in points. Asked just before the window
+// for marking up opens.
 int64_t mg_room(uint8_t *out, size_t cap) {
+    pthread_t bare;
+    if (!pthread_create(&bare, NULL, no_title_bar, NULL)) pthread_detach(bare);
     int x, y, w, h;
     free_area(&x, &y, &w, &h);
     pthread_mutex_lock(&g_mu);

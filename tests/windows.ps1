@@ -203,6 +203,15 @@ Check "undo takes the result away" (Wait-For 5 { @(Get-ChildItem $results -Filte
 foreach ($f in 0, 2) { foreach ($k in 0x11, 0x12, 0x4D) { [Desk]::keybd_event($k, 0, $f, [IntPtr]::Zero) } }
 Check "the shortcut opens the settings" (Wait-For 6 { [Desk]::Windows($app.Id) | Where-Object { $_.Title -like "*settings*" -and $_.Shown } })
 Start-Sleep 2; Shoot "8-settings"
+# The cell's icon: in the title bar, on the taskbar and on the program itself, seen up close
+$r = (Settings | Select-Object -First 1).At; $w = [Windows.Forms.SystemInformation]::PrimaryMonitorSize
+$b = New-Object Drawing.Bitmap 512, 384; $g = [Drawing.Graphics]::FromImage($b); $g.InterpolationMode = "NearestNeighbor"; $g.Clear("White")
+$t = New-Object Drawing.Bitmap 48, 32; ([Drawing.Graphics]::FromImage($t)).CopyFromScreen($r.L + 4, $r.T, 0, 0, $t.Size); $g.DrawImage($t, 0, 0, 192, 128)
+$k = New-Object Drawing.Bitmap 256, 48; ([Drawing.Graphics]::FromImage($k)).CopyFromScreen($w.Width / 2, $w.Height - 48, 0, 0, $k.Size); $g.DrawImage($k, 0, 192, 512, 96)
+$e = [Drawing.Icon]::ExtractAssociatedIcon($app.Path).ToBitmap(); $g.DrawImage($e, 256, 0, 128, 128); $b.Save((Join-Path $out "8-icons.png"))
+function Reds($b) { $n = 0; for ($y = 0; $y -lt $b.Height; $y++) { for ($x = 0; $x -lt $b.Width; $x++) { $c = $b.GetPixel($x, $y); if ($c.R -gt 120 -and $c.R -gt 2 * $c.G -and $c.R -gt 2 * $c.B) { $n++ } } }; $n }
+Check "the title bar has the cell's icon" ((Reds $t) -gt 4) "$(Reds $t) red places"
+Check "so does the program" ((Reds $e) -gt 20) "$(Reds $e) red places"
 # How many places on the settings window differ between now and a second later
 function Look { $r = (Settings | Select-Object -First 1).At; $b = New-Object Drawing.Bitmap ($r.X - $r.L), ($r.B - $r.T); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.L, $r.T, 0, 0, $b.Size); $g.Dispose(); $b }
 $one = Look; Start-Sleep 1; $two = Look; $n = 0

@@ -14,6 +14,8 @@ $app = "build\Macrophage"
 New-Item -ItemType Directory -Force $app | Out-Null
 blood build . --release -o "$app\Macrophage.exe"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+# Blood has no way to put an icon in a program, so it goes in afterwards.
+& "$PSScriptRoot\tools\set-icon.ps1" "$app\Macrophage.exe" "windows\macrophage.ico"
 Copy-Item -Recurse -Force fonts $app
 # The licenses of what is built in ask to be handed on with it.
 New-Item -ItemType Directory -Force "$app\licenses" | Out-Null

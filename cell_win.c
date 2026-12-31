@@ -1046,6 +1046,16 @@ int32_t mg_attach(uint64_t host, const uint8_t *code, size_t n) {
     return r;
 }
 
+// Blood makes all its windows of one kind, and gives that kind no icon. The settings and their button
+// in the taskbar show the one in the program, which is not there when it was built without build-windows.ps1.
+static void dress(HWND w) {
+    HINSTANCE me = GetModuleHandleW(NULL);
+    HANDLE big = LoadImageW(me, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED);
+    HANDLE small = LoadImageW(me, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
+    if (big) SetClassLongPtrW(w, GCLP_HICON, (LONG_PTR)big);
+    if (small) SetClassLongPtrW(w, GCLP_HICONSM, (LONG_PTR)small);
+}
+
 static int32_t attach(uint64_t host, const uint8_t *code, size_t n) {
     CreateMutexW(NULL, FALSE, L"Local\\Macrophage");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -1055,6 +1065,7 @@ static int32_t attach(uint64_t host, const uint8_t *code, size_t n) {
         return 1;
     }
     g_labels = blood_win_hwnd_for_host(host);
+    dress(g_labels);
     char *msl = malloc(n + 1);
     memcpy(msl, code, n);
     msl[n] = 0;

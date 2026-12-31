@@ -1,3 +1,5 @@
+**Which file?** Mac: `Macrophage-mac.zip`. Windows: `Macrophage-windows.zip`. Ubuntu: `macrophage-ubuntu.deb`. Leave the others: macrophage uses them to update itself.
+
 **The first time you open it, your computer stops it**, because it is not signed with a paid certificate. You only need to allow it once.
 
 **Mac** (`Macrophage-mac.zip`, Apple silicon, macOS 15 or later)
@@ -9,5 +11,3 @@
 2. In the box "Windows protected your PC", choose **More info**, then **Run anyway**.
 
 **Ubuntu** (`macrophage-ubuntu.deb`, 24.04 or later, Intel or AMD): `sudo apt install ./macrophage-ubuntu.deb`
-
-The other two files are for copies that update themselves.

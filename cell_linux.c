@@ -660,7 +660,7 @@ static void answer(xcb_selection_request_event_t *r, const char *dragged) {
     xcb_atom_t prop_at = r->property ? r->property : r->target;
     bool drag = r->selection == g_atom[A_DND], done = true;
     pthread_mutex_lock(&g_mu);
-    const char *path = drag ? dragged : g_clip_path, *dot = path ? strrchr(path, '.') : NULL;
+    const char *path = drag ? dragged : g_clip_path, *dot = path && !strchr(path, '\n') ? strrchr(path, '.') : NULL;
     xcb_atom_t own = !dot ? 0 : !strcasecmp(dot, ".jpg") ? g_atom[A_JPEG] : !strcasecmp(dot, ".webp") ? g_atom[A_WEBP] : 0;
     size_t most = (size_t)xcb_get_maximum_request_length(g_x) * 4 - 64;
 #define PUT(type, bits, n, p) xcb_change_property(g_x, XCB_PROP_MODE_REPLACE, r->requestor, prop_at, type, bits, (uint32_t)(n), p)

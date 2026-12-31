@@ -40,13 +40,16 @@ public static class Desk {
 public static class Peer {
   public static volatile string Got = ""; public static volatile string Ended = "";
   static Form shown;
+  public static string[] Files;
   public static void Leave() { shown.Invoke((Action)(() => shown.Hide())); }
+  public static void Return() { shown.Invoke((Action)(() => shown.Show())); }
   public static void Start(string file) {
+    Files = new[] { file };
     var t = new Thread(() => {
       var f = new Form { TopMost = true, Text = "Peer", FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Location = new Point(480, 0), Size = new Size(540, 420), BackColor = Color.SteelBlue };
       var a = new Label { Text = "SOURCE", BackColor = Color.White, Bounds = new Rectangle(40, 40, 160, 90) };
       var b = new Label { Text = "TARGET", BackColor = Color.White, Bounds = new Rectangle(40, 200, 260, 160), AllowDrop = true };
-      a.MouseDown += (s, e) => { Ended = a.DoDragDrop(new DataObject(DataFormats.FileDrop, new[] { file }), DragDropEffects.Copy).ToString(); };
+      a.MouseDown += (s, e) => { Ended = a.DoDragDrop(new DataObject(DataFormats.FileDrop, Files), DragDropEffects.Copy).ToString(); };
       b.DragEnter += (s, e) => { e.Effect = DragDropEffects.Copy; };
       b.DragDrop += (s, e) => { var x = e.Data.GetData(DataFormats.FileDrop) as string[]; Got = x == null ? "nothing" : string.Join("|", x); };
       f.Controls.Add(a); f.Controls.Add(b); shown = f; Application.Run(f); });
@@ -198,6 +201,36 @@ Check "undo takes the marks back" (Wait-For 5 { -not (Get-ChildItem $results -Fi
 [Desk]::Down(); Start-Sleep -Milliseconds 60; [Desk]::Up()
 Check "undo takes the result away" (Wait-For 5 { @(Get-ChildItem $results -Filter "*.webp").Count -eq $many - 1 }) "$many before"
 [Desk]::Move(900, 390)
+
+# Six at once, one of them no picture: they go in as one stack, and the newest three hang side by side
+$null = Wait-For 45 { -not (Cell).Shown }
+$before = @(Get-ChildItem $results).Count
+$six = @(1..5 | ForEach-Object { $p = Join-Path $folder "several $_.png"; Picture $p; $p }); $rotten = Join-Path $folder "no picture.png"; [IO.File]::WriteAllText($rotten, "words")
+[Peer]::Files = $six[0..2] + $rotten + $six[3..4]; [Peer]::Return(); Start-Sleep 1
+[Desk]::Move(560, 80); Start-Sleep -Milliseconds 300; [Desk]::Down(); [Desk]::Glide(560, 80, 500, 440)
+$null = Wait-For 3 { (Cell).Shown }; Start-Sleep 1
+[Desk]::Glide(500, 440, $belly[0], $belly[1]); Start-Sleep -Milliseconds 500; [Desk]::Up(); [Desk]::Move(900, 390)
+Start-Sleep -Milliseconds 1500; Shoot "7g-stack"
+Check "it takes in several at once" (Wait-For 15 { @(Get-ChildItem $results).Count -eq $before + 5 }) "$before before, $(@(Get-ChildItem $results).Count) after"
+Start-Sleep 7; Shoot "7h-row"
+$list = @([Windows.Forms.Clipboard]::GetFileDropList())
+Check "all of them are on the clipboard" ($list.Count -eq 5 -and @($list | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 5) ($list -join ", ")
+$first = At 67 264; $second = At 175 264; $rest = At 390 264; $undo = At 390 317
+[Desk]::Move($second[0], $second[1]); Start-Sleep 1; Shoot "7i-row-pointed-at"
+[Peer]::Got = ""; [Desk]::Move($first[0], $first[1]); Start-Sleep -Milliseconds 80; [Desk]::Down(); Start-Sleep -Milliseconds 40
+[Desk]::Glide($first[0], $first[1], 650, 290); Start-Sleep -Milliseconds 300; [Desk]::Up()
+Check "one can be dragged out of the row" (Wait-For 4 { [Peer]::Got -like "*several 3.webp" }) ([Peer]::Got)
+[Desk]::Move(900, 390); Start-Sleep 2; Check "and the others stay" (Cell).Shown
+[Desk]::Move($second[0], $second[1]); Start-Sleep 1; [Desk]::Glide($second[0], $second[1], $undo[0], $undo[1]); Start-Sleep -Milliseconds 300; Shoot "7j-row-undo"
+[Desk]::Down(); Start-Sleep -Milliseconds 60; [Desk]::Up()
+Check "undo takes away only that one" (Wait-For 5 { -not (Test-Path (Join-Path $results "several 4.webp")) -and @(Get-ChildItem $results).Count -eq $before + 4 })
+Check "also from the clipboard" (Wait-For 3 { [Windows.Forms.Clipboard]::GetFileDropList().Count -eq 4 }) "$([Windows.Forms.Clipboard]::GetFileDropList())"
+[Desk]::Move(900, 390); Start-Sleep 2; Shoot "7k-row-after-undo"
+$copy = At 60 317; [Desk]::Move($first[0], $first[1]); Start-Sleep 1; [Desk]::Glide($first[0], $first[1], $copy[0], $copy[1]); Start-Sleep -Milliseconds 300
+[Desk]::Down(); Start-Sleep -Milliseconds 60; [Desk]::Up()
+Check "one of them can be copied" (Wait-For 5 { [Windows.Forms.Clipboard]::GetFileDropList().Count -eq 1 }) "$([Windows.Forms.Clipboard]::GetFileDropList())"
+$image = [Windows.Forms.Clipboard]::GetImage(); Check "as a picture too, out of the row" ($image -and $image.Width -eq 1200) "$($image.Size)"
+[Peer]::Leave(); [Desk]::Move(900, 390)
 
 # The settings, with the shortcut
 foreach ($f in 0, 2) { foreach ($k in 0x11, 0x12, 0x4D) { [Desk]::keybd_event($k, 0, $f, [IntPtr]::Zero) } }

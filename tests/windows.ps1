@@ -267,5 +267,47 @@ $r = (Cell).At
 Check "it is in the top right corner" ($r.X -ge [Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Right -and $r.T -le 0)
 Stop-Process $app -ErrorAction SilentlyContinue
 Check "a slow one came out whole" ([bool](Get-ChildItem $results -Filter "*202122*"))
+# Marking up on a screen where everything is drawn larger, if this one can do that
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Big {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Mode {
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name; public ushort V, D, Size, Extra; public uint Fields; public int X, Y; public uint O, F; public short C, Dup, YR, TT, Col;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Form; public ushort Px; public uint Bits, W, H, Fl, Hz, I1, I2, I3, I4, I5, I6, I7, I8; }
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string d, int n, ref Mode m);
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettings(ref Mode m, uint f);
+  [DllImport("user32")] static extern bool SystemParametersInfo(uint a, int b, IntPtr c, uint f);
+  [DllImport("user32")] static extern IntPtr MonitorFromPoint(long p, uint f);
+  [DllImport("shcore")] static extern int GetDpiForMonitor(IntPtr m, int t, out uint x, out uint y);
+  public static uint Dpi() { uint x, y; GetDpiForMonitor(MonitorFromPoint(0, 1), 0, out x, out y); return x; }
+  public static string Go(uint w, uint h, int steps) {
+    var m = new Mode(); m.Size = (ushort)Marshal.SizeOf(typeof(Mode)); EnumDisplaySettings(null, -1, ref m);
+    m.W = w; m.H = h; m.Fields = 0x180000; int r = ChangeDisplaySettings(ref m, 0);
+    bool k = SystemParametersInfo(0x9F, steps, IntPtr.Zero, 1); System.Threading.Thread.Sleep(3000);
+    EnumDisplaySettings(null, -1, ref m); return r + " " + k + ", now " + m.W + "x" + m.H + " at " + Dpi() + " dpi"; }
+}
+"@
+"      larger: $([Big]::Go(1920, 1080, 2))"
+$dpi = [Big]::Dpi()
+if ($dpi -gt 96) {
+    $s = $dpi / 96
+    [IO.File]::WriteAllText((Join-Path $prefs "choices.txt"), "auto 1`ndrag 1`ntrash 0`nbeside 0`ncorner 1`nlinger 30`ncopy 1`nskip 0`n")
+    $app = Start-Process $exe -PassThru -RedirectStandardError "$out\err3.txt"; $null = $app.Handle
+    $null = Wait-For 20 { Cell }; $null = Wait-For 20 { -not (Cell).Shown }
+    Picture (Join-Path $shots "Screenshot 2026-12-30 222324.png")
+    $null = Wait-For 15 { Get-ChildItem $results -Filter "*222324.webp" }; Start-Sleep 8
+    function Large($x, $up) { $r = (Cell).At; return @([int]($r.L + $x * $s), [int]($r.B - $up * $s)) }
+    $a = Large 342 250; $b = Large 145 247
+    [Desk]::Move($a[0], $a[1]); Start-Sleep 1; [Desk]::Glide($a[0], $a[1], $b[0], $b[1]); Start-Sleep -Milliseconds 300; Shoot "14-larger"
+    [Desk]::Down(); Start-Sleep -Milliseconds 60; [Desk]::Up()
+    Check "marking up opens on a scaled screen" (Wait-For 6 { Marks }) "$(Marks), scale $s, $(Cell)"
+    Start-Sleep 1; $r = (Marks).At
+    Check "in the corner, all of it on the screen" ($r.L -ge 0 -and $r.T -ge 0 -and [Math]::Abs((Cell).At.X - $r.X - 8 * $s) -le 3 -and [Math]::Abs((Cell).At.B - $r.B - 8 * $s) -le 3)
+    [Desk]::Move($r.L + 40, $r.T + 40); Start-Sleep -Milliseconds 200; [Desk]::Down(); [Desk]::Glide($r.L + 40, $r.T + 40, $r.L + 400, $r.T + 120); Start-Sleep -Milliseconds 200; [Desk]::Up()
+    Start-Sleep -Milliseconds 600; Shoot "15-larger-blurred"
+    foreach ($f in 0, 2) { [Desk]::keybd_event(0x0D, 0, $f, [IntPtr]::Zero) }
+    Check "and saves the covered picture there" (Wait-For 8 { Get-ChildItem $results -Filter "*222324 covered.webp" })
+    Stop-Process $app -ErrorAction SilentlyContinue
+}
 "--- what it wrote"; Get-Content "$out\err.txt", "$out\err2.txt"
 if ($bad) { "$bad failed"; exit 1 }

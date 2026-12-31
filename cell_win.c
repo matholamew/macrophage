@@ -110,7 +110,8 @@ static void settle(void) {
     unlock();
 }
 
-// Where the cell's window is, and the free part of its screen, in points of that screen.
+// Where the cell's window is, and the free part of its screen. Blood counts from the corner of the
+// screen in points, but takes that corner itself in pixels, which matters on a second, scaled screen.
 int64_t mg_room(uint8_t *out, size_t cap) {
     lock();
     float s = g_scale > 0 ? g_scale : 1;
@@ -118,9 +119,12 @@ int64_t mg_room(uint8_t *out, size_t cap) {
     unlock();
     MONITORINFO m = { .cbSize = sizeof m };
     if (!GetMonitorInfoW(MonitorFromRect(&c, MONITOR_DEFAULTTONEAREST), &m)) return 0;
+    LONG x = m.rcMonitor.left, y = m.rcMonitor.top;
+    RECT w = m.rcWork;
     char t[160];
-    snprintf(t, sizeof t, "%d %d %d %d %d %d %d %d", (int)(c.left / s), (int)(c.top / s), (int)((c.right - c.left) / s), (int)((c.bottom - c.top) / s),
-             (int)(m.rcWork.left / s), (int)(m.rcWork.top / s), (int)((m.rcWork.right - m.rcWork.left) / s), (int)((m.rcWork.bottom - m.rcWork.top) / s));
+    snprintf(t, sizeof t, "%d %d %d %d %d %d %d %d",
+             (int)(x + (c.left - x) / s), (int)(y + (c.top - y) / s), (int)((c.right - c.left) / s), (int)((c.bottom - c.top) / s),
+             (int)(x + (w.left - x) / s), (int)(y + (w.top - y) / s), (int)((w.right - w.left) / s), (int)((w.bottom - w.top) / s));
     return give(t, out, cap);
 }
 

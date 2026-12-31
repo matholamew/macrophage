@@ -5,7 +5,7 @@
 namespace macrophage
 
 /// The same as in `package.blood`; the build stops when they differ.
-pub const VERSION: str = "0.1.5"
+pub const VERSION: str = "0.1.6"
 /// The public key updates are signed for, as 64 hex digits. While it is empty this copy never looks.
 pub const KEY: str = "5852bbb2e255254d10be2976f5cb7803abae4186480a905acfa84c3da76632c7"
 pub const RELEASES: str = "https://github.com/matholamew/macrophage/releases"

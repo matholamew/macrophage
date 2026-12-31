@@ -6,6 +6,8 @@ format you chose.
 
 **Website: [macrophage.app](https://macrophage.app)**
 
+[![Listed on blood.so](https://blood.so/badges/matholamew--macrophage.svg)](https://blood.so/project/matholamew--macrophage/?utm_source=github&utm_medium=badge)
+
 **Written in [Blood](https://github.com/anomalyco/blood)** ([blood-lang.org](https://blood-lang.org)), version 0.0.28, with one
 file per system, in Objective-C or C, for the parts Blood does not cover.
 

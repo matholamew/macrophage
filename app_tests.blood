@@ -255,6 +255,15 @@ test "the card stays on the window, off the cell, and never blows a picture up" 
     }
 }
 
+test "a picture that is only crossed on the way to the buttons doesn't take over the card" {
+    let aim = Aim {}
+    // From the first one across the second and third, a fifth of a second each, and up to the buttons.
+    for place in [2u64, 3, 0] { for _ in 0..12u64 { assert !aim.steady(place, 1.0 / 60.0) } }
+    for _ in 0..20u64 { assert !aim.steady(2, 1.0 / 60.0) }
+    for _ in 0..3u64 { let _ = aim.steady(2, 1.0 / 60.0) }
+    assert aim.steady(2, 1.0 / 60.0)
+}
+
 test "a row of pictures stays on the window and in its place while the card grows" {
     for corner in 0..4u64 {
         let h = home_in(corner)

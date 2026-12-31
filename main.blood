@@ -203,6 +203,7 @@ struct App {
     at: u64 = 0
     /// The place in the row that the pointer is on, counting from 1.
     place: u64 = 0
+    aim: Aim = Aim {}
     /// What hangs there on the graphics card, and which files those are.
     tiles: Vec<ui.ImageId> = []
     tiled: Vec<str> = []
@@ -1097,7 +1098,7 @@ fn App.live(mut a: App, dt: f32) needs { Cell } {
     )
     a.hover = (hands >> 2 & 16383).to_u64()
     a.place = (hands >> 16).to_u64()
-    a.point()
+    a.point(dt)
     if resting && a.warn { a.buttons = .Grown }
     else if !resting || hands & 1 == 0 { a.buttons = .Away } else if a.buttons == .Away && (!a.several() || (a.place > 0 && a.place <= SHOWN)) { a.buttons = .First }
     if hands & 2 == 0 { a.dragging = false; a.body.scent = .None }
@@ -1106,8 +1107,10 @@ fn App.live(mut a: App, dt: f32) needs { Cell } {
 }
 
 /// Pointing at one in the row puts it on show, but not while something is still being done to another.
-fn App.point(mut a: App) {
+fn App.point(mut a: App, dt: f32) {
+    let steady = a.aim.steady(a.place, dt)
     if !a.several() || a.place == 0 || a.place > SHOWN || a.side is .Some(_) || a.eating is .Some(_) { return }
+    if a.buttons != .Away && !steady { return }
     let i = a.first_shown() + a.place - 1
     if i == a.at || i >= a.row.len() { return }
     a.keep()

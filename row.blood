@@ -64,6 +64,19 @@ fn App.keep(mut a: App) {
     a.row[a.at].done = move d
 }
 
+/// How long another picture in the row is pointed at before it takes over an open card. On the way
+/// from one picture up to its buttons the pointer often crosses the next one, and "undo" must not
+/// take that one away instead.
+pub const AIMED: f32 = 0.35
+
+pub struct Aim { place: u64 = 0, time: f32 = 0.0 }
+
+pub fn Aim.steady(mut a: Aim, place: u64, dt: f32) -> bool {
+    a.time = if place == a.place { a.time + dt } else { 0.0 }
+    a.place = place
+    a.time >= AIMED
+}
+
 /// Picture `i` of the row becomes the one on show.
 fn App.focus(mut a: App, i: u64) {
     if i >= a.row.len() { return }

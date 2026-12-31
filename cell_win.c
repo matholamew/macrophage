@@ -1050,10 +1050,10 @@ int32_t mg_attach(uint64_t host, const uint8_t *code, size_t n) {
 // in the taskbar show the one in the program, which is not there when it was built without build-windows.ps1.
 static void dress(HWND w) {
     HINSTANCE me = GetModuleHandleW(NULL);
-    HANDLE big = LoadImageW(me, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED);
-    HANDLE small = LoadImageW(me, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
-    if (big) SetClassLongPtrW(w, GCLP_HICON, (LONG_PTR)big);
-    if (small) SetClassLongPtrW(w, GCLP_HICONSM, (LONG_PTR)small);
+    HANDLE large = LoadImageW(me, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED);
+    HANDLE little = LoadImageW(me, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
+    if (large) SetClassLongPtrW(w, GCLP_HICON, (LONG_PTR)large);
+    if (little) SetClassLongPtrW(w, GCLP_HICONSM, (LONG_PTR)little);
 }
 
 static int32_t attach(uint64_t host, const uint8_t *code, size_t n) {

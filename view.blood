@@ -113,6 +113,18 @@ priv fn result_card(a: App, mut v: ui.View<Msg>) {
     let words = a.button_words()
     let each = c.wide / c.cols.to_f32()
     for i in 0..words.len() {
+        if a.buttons != .Recipes && i == 5 {
+            // Alone on its row, in the middle.
+            let on = a.hover > 5
+            let w = wide(words[i], 12.0) + 24.0
+            v.col("b$i", spot(c.grid.x + (c.wide - w) / 2.0, c.grid.y + ROW)) { mut v =>
+                v.stack("s", ui.Box.fixed(w, ROW)) { mut v =>
+                    if on { ink_block(mut v, "ink", words[i], w, ROW - 2.0, RED) }
+                    v.row("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: ROW - 2.0 }, align: .Center }) { mut v => words_in(mut v, words[i], w, on) }
+                }
+            }
+            continue
+        }
         let on = a.hover == i + 1
         v.col("b$i", spot(c.grid.x + (i % c.cols).to_f32() * each, c.grid.y + (i / c.cols).to_f32() * ROW)) { mut v =>
             v.stack("s", ui.Box.fixed(each, ROW)) { mut v =>
@@ -130,6 +142,42 @@ priv fn words_in(mut v: ui.View<Msg>, text: str, wide: f32, on: bool) {
     // A long recipe name gets smaller letters rather than losing its end.
     let size = std.f32.min(12.0, (wide - 8.0) / (0.6 * std.num.max<u64>(text.len(), 1).to_f32()))
     words(mut v, "t", text, wide, size, if on { TYPE_BOLD } else { TYPE }, if on { PAPER } else { WHITE })
+}
+
+/// The window for marking a picture up: the picture, and one row of words.
+pub fn mark_view(a: App, mut v: ui.View<Msg>) {
+    let .Some(m) = a.mark else { return }
+    let paper = v.style(ui.Style { bg: .Some(rgb(PAPER)), border: .Some(rgb(EDGE)), border_w: 1.0, pad: ui.Insets { top: 8.0, left: 8.0, right: 8.0, bottom: 8.0 } })
+    v.col("mark", ui.Box { w: .Fixed { pt: m.size.w }, h: .Fixed { pt: m.size.h }, align: .Center, gap: 8.0, style: paper }) { mut v =>
+        v.col("pic", ui.Box.fixed(m.pic.w, m.pic.h)) { mut v =>
+            if !m.image.is_none() { v.image("p", m.pic, m.image) }
+        }
+        v.on_drag { e => Option<Msg>.Some(Msg.Pen(e.kind, At { x: e.x - e.rect.x, y: e.y - e.rect.y })) }
+        // Nothing distracts from the mark being drawn.
+        if !m.drawing() {
+            v.row("words", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center }) { mut v =>
+                for i in 0..TOOLS.len() { choice(mut v, "t$i", TOOLS[i].word(), TOOLS[i] == m.tool, .Pick(i)) }
+                v.rect("push", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
+                if m.marks.len() > 0 { choice(mut v, "undo", "undo", false, .Unmark) }
+                choice(mut v, "cancel", "cancel", false, .Leave)
+                if m.marks.len() > 0 { last_word(mut v, "copy", "copy", .Stamp) }
+            }
+        }
+    }
+    v.key(.Escape, ui.Mods {}, Msg.Leave)
+    if m.marks.len() > 0 {
+        v.key(.Enter, ui.Mods {}, Msg.Stamp)
+        v.key(.Backspace, ui.Mods {}, Msg.Unmark)
+        // Ctrl, on the systems without Cmd.
+        v.key(.Char { ch: 122 }, ui.Mods { cmd: true }, Msg.Unmark)
+    }
+}
+
+/// The word that finishes it: like the others, but white.
+priv fn last_word(mut v: ui.View<Msg>, key: str, text: str, move msg: Msg) {
+    let w = wide(text, 13.0) + 18.0
+    let st = v.style(ui.Style { color: .Some(rgb(WHITE)), hover_color: .Some(rgb(WHITE)), bg: .Some(CLEAR), hover_bg: .Some(rgb(RULE)), pressed_bg: .Some(rgb(RULE)), pad: NONE, font: font(13.0, TYPE_BOLD), text_align: .Some(.Center) })
+    v.button_box(key, text, .Fixed { pt: w }, .Fixed { pt: 26.0 }, st, msg)
 }
 
 /// One of a few words to pick. The picked one is stamped, the others wait in grey.
@@ -326,6 +374,13 @@ priv fn saving(a: App, mut v: ui.View<Msg>) {
         let st = v.style(ui.Style { bg: .Some(rgb(0x141414)), border: .Some(rgb(EDGE)), border_w: 1.0, color: .Some(rgb(WHITE)), font: font(14.0, TYPE), pad: ui.Insets { top: 7.0, left: 10.0, right: 10.0, bottom: 7.0 } })
         v.field("pattern", "file name", a.pattern, ui.FieldSpec { w: .Fixed { pt: 340.0 }, style: st }) { move s => Msg.Name(s) }
         small(mut v, "eg", "screenshot 12.png becomes ${named(a.pattern, "screenshot 12", "2026-12-30", "09.41.07")}.${if a.book.list[a.book.cur].form == .Same { "png" } else { a.book.list[a.book.cur].form.word() }}")
+    }
+    setting(mut v, "over", "marked-up picture", if p.over { "takes the place of the first result, which goes to the trash." } else { "saved beside the first one, with covered, cropped or marked in its name." }) { mut v =>
+        let q = p
+        q.over = false
+        choice(mut v, "new", "save a new copy", !p.over, .Choose(q))
+        q.over = true
+        choice(mut v, "over", "replace", p.over, .Choose(q))
     }
     setting(mut v, "trash", "the original", if p.trash { "goes to the trash once the small one is saved. dragged pictures are always kept." } else { "stays where it is." }) { mut v =>
         let q = p

@@ -168,7 +168,30 @@ Check "the dragged file is still there" (@(Get-ChildItem $folder).Count -eq 1)
 $view.Quit()
 [Desk]::Move(900, 390); Start-Sleep 9; Shoot "7-eaten"   # the buttons come once the cell has settled
 $many = @(Get-ChildItem $results -Filter "*.webp").Count
-[Desk]::Move($small[0], $small[1]); Start-Sleep 1; [Desk]::Glide($small[0], $small[1], $undo[0], $undo[1]); Start-Sleep -Milliseconds 300; Shoot "7b-undo"
+
+# Mark it up: cover a line, and undo that again
+function Marks { [Desk]::Windows($app.Id) | Where-Object { $_.Title -like "*mark up*" -and $_.Shown } | Select-Object -First 1 }
+$up = At 145 247
+Check "the picture is on the clipboard before marking" ([Windows.Forms.Clipboard]::ContainsFileDropList())
+[Desk]::Move($small[0], $small[1]); Start-Sleep 1; [Desk]::Glide($small[0], $small[1], $up[0], $up[1]); Start-Sleep -Milliseconds 300
+[Desk]::Down(); Start-Sleep -Milliseconds 60; [Desk]::Up()
+Check "mark up opens its window" (Wait-For 6 { Marks }) "$(Marks)"
+Check "and takes the picture off the clipboard" (-not [Windows.Forms.Clipboard]::ContainsFileDropList() -and -not [Windows.Forms.Clipboard]::ContainsImage())
+Start-Sleep 1; $r = (Marks).At
+[Desk]::Move($r.L + 40, $r.T + 40); Start-Sleep -Milliseconds 200; [Desk]::Down(); [Desk]::Glide($r.L + 40, $r.T + 40, $r.L + 300, $r.T + 90); Start-Sleep -Milliseconds 200; [Desk]::Up()
+Start-Sleep -Milliseconds 600; Shoot "7c-blurred"
+foreach ($f in 0, 2) { [Desk]::keybd_event(0x0D, 0, $f, [IntPtr]::Zero) }
+Check "Enter saves the covered picture" (Wait-For 8 { Get-ChildItem $results -Filter "*covered.webp" })
+Check "and closes the window" (Wait-For 4 { -not (Marks) }); Start-Sleep 1
+Check "only the covered one is on the clipboard" ("$([Windows.Forms.Clipboard]::GetFileDropList())" -like "*covered.webp") "$([Windows.Forms.Clipboard]::GetFileDropList())"
+$image = [Windows.Forms.Clipboard]::GetImage(); Check "as a picture too, after marking" ($image -and $image.Width -eq 1200) "$($image.Size)"
+if ($image) { $image.Save("$out\7d-clipboard.png") }
+$up = At 390 275; [Desk]::Move(900, 390); Start-Sleep 1
+[Desk]::Move($small[0], $small[1]); Start-Sleep 1; [Desk]::Glide($small[0], $small[1], $up[0], $up[1]); Start-Sleep -Milliseconds 300; Shoot "7e-covered"
+[Desk]::Down(); Start-Sleep -Milliseconds 60; [Desk]::Up()
+Check "undo takes the marks back" (Wait-For 5 { -not (Get-ChildItem $results -Filter "*covered.webp") -and @(Get-ChildItem $results -Filter "*.webp").Count -eq $many })
+[Desk]::Move(900, 390); Start-Sleep 2
+[Desk]::Move($small[0], $small[1]); Start-Sleep 1; [Desk]::Glide($small[0], $small[1], $undo[0], $undo[1]); Start-Sleep -Milliseconds 300; Shoot "7f-undo"
 [Desk]::Down(); Start-Sleep -Milliseconds 60; [Desk]::Up()
 Check "undo takes the result away" (Wait-For 5 { @(Get-ChildItem $results -Filter "*.webp").Count -eq $many - 1 }) "$many before"
 [Desk]::Move(900, 390)

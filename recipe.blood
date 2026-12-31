@@ -77,13 +77,16 @@ priv fn starts(b: [u8], sig: [u8]) -> bool {
 }
 
 /// Turns the bytes of a picture into the bytes of the result. Never touches a file.
-pub fn digest(raw: [u8], r: Recipe) -> Meal fails { image.Error } {
+pub fn digest(raw: [u8], r: Recipe) -> Meal fails { image.Error } { digest_marked(raw, r, [])? }
+
+/// The same, with marks. They go in before anything else, at full size.
+pub fn digest_marked(raw: [u8], r: Recipe, rounds: Vec<Round>) -> Meal fails { image.Error } {
     let png_sig: [u8; 4] = [137, 80, 78, 71]
     let jpg_sig: [u8; 2] = [255, 216]
     let webp_sig: [u8; 4] = [82, 73, 70, 70]
     let was = if starts(raw, jpg_sig) { Form.Jpg } else if starts(raw, webp_sig) { Form.Webp } else if starts(raw, png_sig) { Form.Png } else { Form.Same }
     let to = if r.form != .Same { r.form } else if was == .Same { Form.Png } else { was }
-    let src = image.decode(raw, image.Caps.default())?
+    let src = mark_up(image.decode(raw, image.Caps.default())?, rounds)?
     let keep = kept(raw, was)
     let full = src.w.to_u64()
     let wide = goal(r.size, full, dots(keep))
@@ -96,8 +99,9 @@ pub fn digest(raw: [u8], r: Recipe) -> Meal fails { image.Error } {
     let bytes: Vec<u8> = []
     for t in tries {
         bytes = pack(src, to, t.0, t.1, keep, wide == full)?
-        // Already as small as it gets: hand back the same picture rather than a bigger one.
-        if to == was && wide == full && bytes.len() >= raw.len() { bytes = raw.to_vec() }
+        // Already as small as it gets: hand back the same picture rather than a bigger one. Never when it
+        // was marked up: `raw` still shows what the marks hide.
+        if rounds.len() == 0 && to == was && wide == full && bytes.len() >= raw.len() { bytes = raw.to_vec() }
         if bytes.len() <= limit { return Meal { bytes: move bytes, ext: to.word(), w: src.w.to_u64(), h: src.h.to_u64() } }
     }
     let last = tries[tries.len() - 1]

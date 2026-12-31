@@ -39,6 +39,11 @@ extern service Cell {
     fn drags(on: i32) = "mg_drags";
     /// Puts the picture in this file on the clipboard.
     fn copy(path: [u8]) -> i32 = "mg_copy";
+    /// Empties the clipboard, but only when what is on it came from here.
+    fn uncopy() = "mg_uncopy";
+    /// Where the cell's window is and how much of its screen is free: two times "x y width height", in
+    /// points, the way the system counts them. Only the Mac counts upwards.
+    fn room(mut out: [u8]) -> i64 = "mg_room";
     fn reveal(path: [u8]) = "mg_reveal";
     /// Takes a file this app put in the Trash back out.
     fn untrash(path: [u8]) -> i32 = "mg_untrash";
@@ -55,17 +60,18 @@ extern service Cell {
 }
 
 @derive(Copy, Eq)
-pub enum Win { Cell, Options }
+pub enum Win { Cell, Options, Mark }
 
-pub enum Msg { Tick, Look, Close, Use(u64), Shape(Form), Shrink(u64), Size(u64), Quality(u64), Fit(u64), Add, Remove, Choose(Prefs), Tab(u64), Login, Results, Beside(bool), Elsewhere, Name(str), Check, Renew }
+pub enum Msg { Tick, Look, Close, Use(u64), Shape(Form), Shrink(u64), Size(u64), Quality(u64), Fit(u64), Add, Remove, Choose(Prefs), Tab(u64), Login, Results, Beside(bool), Elsewhere, Name(str), Check, Renew, Pick(u64), Pen(ui.DragKind, At), Unmark, Leave, Stamp }
 
 /// Which system this was built for.
 pub fn on_linux() -> bool { std.os.target_os() == 0u8 }
 pub fn on_mac() -> bool { std.os.target_os() == 1u8 }
 pub fn on_windows() -> bool { std.os.target_os() == 2u8 }
 
-/// A picture on its way to the part that draws it: slot 1 or 2, or 3 for the whole result.
-struct Print { slot: i32, img: image.Image, png: Vec<u8> }
+/// A picture on its way to the part that draws it: slot 1 or 2, or 3 for the whole result. Slot 4 is the
+/// picture to mark up, made smaller, with the size it really has.
+struct Print { slot: i32, img: image.Image, png: Vec<u8>, w: u64 = 0, h: u64 = 0 }
 
 /// How a look for a newer version ended, for someone who asked.
 @derive(Copy, Eq)
@@ -74,10 +80,38 @@ pub enum Answer { None, Newest, Failed }
 /// How the app ended: the version to put in place now, or nothing.
 struct End { code: u8, renew: str = "" }
 
-struct Job { path: str, into: str, name: str, recipe: Recipe, spot: At, shot: bool }
+/// `Eat` is a meal, for everyone to see. `Peek` only fetches the picture to mark it up. `Quiet` makes the
+/// marked file, with nothing to see.
+@derive(Copy, Eq)
+pub enum Task { Eat, Peek, Quiet }
+
+struct Job {
+    path: str, into: str, name: str, recipe: Recipe, spot: At, shot: bool, task: Task = Task.Eat
+    /// The marks, always put on the original again, so that nothing is lost by marking twice.
+    rounds: Vec<Round> = []
+    /// The marked file this one takes the place of, or nothing.
+    old: str = ""
+    /// The result without marks, when it is kept beside the marked one.
+    first: Option<Done> = .None
+    /// That one and the original were thrown away on purpose.
+    binned: bool = false
+}
 /// The buttons beside a finished picture. They show while the pointer is on it.
 @derive(Copy, Eq)
 pub enum Buttons { Away, First, Copied, Recipes }
+
+/// A picture being marked up. `base` is a small copy of it, `k` times as large as the real one.
+pub struct Marking {
+    base: image.Image, w: u64, h: u64, k: f32
+    marks: Vec<Mark> = []
+    pen: Option<Mark> = .None
+    tool: Tool = Tool.Blur
+    seed: u64
+    /// Its window: how large, where, and how large the picture is in it. In points.
+    size: ui.Size, origin: ui.app.Point, pic: ui.Size
+    image: ui.ImageId = ui.ImageId.none()
+    stale: bool = true
+}
 
 struct Done { path: str, was: u64, now: u64, why: str, w: u64 = 0, h: u64 = 0 }
 
@@ -92,6 +126,10 @@ struct App {
     pattern: str = "{name}"
     /// What the picture on show was made from, for undo and for another go.
     last: Option<Job> = .None
+    /// Work without a meal, and whether it was handed over.
+    side: Option<Job> = .None
+    side_sent: bool = false
+    mark: Option<Marking> = .None
     buttons: Buttons = Buttons.Away
     hover: u64 = 0
     /// How far the finished picture is out of the drop, and how far it has grown under the pointer.
@@ -230,13 +268,16 @@ fn say(text: str, code: u8) -> u8 needs { std.sys.Stdio } {
 /// Reads the file, converts it, and writes the result under a name that is not taken. The original is only read.
 fn convert(j: Job) -> Done needs { std.sys.Fs } {
     try {
+        // Undoing the first marks brings back what was there before them.
+        if j.rounds.len() == 0 { if j.first is .Some(f) { if std.sys.Fs.exists(f.path)? { return f.clone() } } }
         let raw = std.sys.Fs.read(j.path)?
-        let meal = digest(raw.view_of(), j.recipe)?
+        let meal = digest_marked(raw.view_of(), j.recipe, j.rounds)?
         std.sys.Fs.make_dir_all(j.into)?
-        let name = j.name.clone()
+        let word = rounds_word(j.rounds)
+        let name = if j.first is .Some(_) && word != "" { "${j.name} $word" } else { j.name.clone() }
         let out = "${j.into}/$name.${meal.ext}"
         let n: u64 = 1
-        while std.sys.Fs.exists(out)? { out = "${j.into}/$name ${if n == 1 { "small" } else { "small $n" }}.${meal.ext}"; n += 1 }
+        while out != j.old && std.sys.Fs.exists(out)? { out = "${j.into}/$name ${if n == 1 { "small" } else { "small $n" }}.${meal.ext}"; n += 1 }
         std.sys.Fs.write(out, meal.bytes)?
         Done { path: out, was: raw.len(), now: meal.bytes.len(), why: "", w: meal.w, h: meal.h }
     } catch {
@@ -277,12 +318,27 @@ fn run(move a: App, at: Option<Seat>) -> End needs { std.sys.Fs, std.sys.Stdio, 
 fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, prints: std.sync.Channel<Print>) needs { std.sys.Fs } {
     loop {
         let j = try { jobs.recv()? } catch { _ => return }
-        if !on_mac() { if thumb(j.path, 256) is .Some(p) { let _ = prints.try_send(Print { slot: 1, img: move p, png: [] }) } }
+        if j.task == .Peek { let _ = done.try_send(peek(j, prints)); continue }
+        // What goes in is what was last seen: the marked picture, not the original.
+        if !on_mac() && j.task == .Eat { if thumb(j.food(), 256) is .Some(p) { let _ = prints.try_send(Print { slot: 1, img: move p, png: [] }) } }
         let d = convert(j)
         if !on_mac() && d.why == "" { print_result(d.path, prints) }
         let _ = done.try_send(move d)
     }
 }
+
+/// Sends the picture as its marks have left it, to be marked up further.
+fn peek(j: Job, prints: std.sync.Channel<Print>) -> Done needs { std.sys.Fs } {
+    try {
+        let whole = mark_up(image.decode(std.sys.Fs.read(j.path)?.view_of(), image.Caps.default())?, j.rounds)?
+        let (w, h) = (whole.w.to_u64(), whole.h.to_u64())
+        let sent = prints.try_send(Print { slot: 4, img: within(move whole, 1800)?, png: [], w, h }) is .Ok(_)
+        Done { path: "", was: 0, now: 0, why: if sent { "" } else { "can't open that picture" } }
+    } catch { _ => Done { path: "", was: 0, now: 0, why: "can't open that picture" } }
+}
+
+/// The file to show going in.
+fn Job.food(j: Job) -> str { if j.old != "" { j.old.clone() } else { j.path.clone() } }
 
 /// The picture in a file, made smaller when it is larger than `most` either way.
 fn thumb(path: str, most: u32) -> Option<image.Image> needs { std.sys.Fs } {
@@ -321,15 +377,20 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
     while r.next(
         mut a,
         { a, mut sh =>
-            sh.window_with(.Cell, "Macrophage", ui.app.WindowSpec { kind: .OverlayHud { size: ui.Size { w: W, h: H }, level: .Floating, ignores_mouse: !on_mac(), visible: a.stay.out } })
+            sh.window_with(.Cell, "Macrophage", ui.app.WindowSpec { kind: .OverlayHud { size: ui.Size { w: W, h: H }, level: .Floating, ignores_mouse: !on_mac(), visible: a.showing() } })
             // Two open windows make Blood look around 60 times a second, so this one exists only while it is used.
             if a.options { sh.window_with(.Options, "macrophage settings", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: OPTIONS_W, h: OPTIONS_H }, close: .Hide } }) }
-            sh.on_close(.Close)
-            if a.stay.out { sh.every("tick", std.time.millis(if a.eating is .Some(_) || a.dragging || a.moving() { 16 } else { 33 }), Msg.Tick) }
+            if a.options { sh.on_close(.Close) }
+            if a.mark is .Some(m) {
+                // Windows only gives the keyboard to a window that also comes to the front.
+                sh.window_with(.Mark, "macrophage mark up", ui.app.WindowSpec { kind: .FloatingPanel { size: m.size, origin: .Some(m.origin), focus: if on_windows() { .Activating } else { .NonActivating } } })
+                sh.on_close(.Leave)
+            }
+            if a.showing() { sh.every("tick", std.time.millis(if a.eating is .Some(_) || a.dragging || a.moving() { 16 } else { 33 }), Msg.Tick) }
             if a.options { sh.every("face", std.time.millis(33), Msg.Tick) }
             sh.every("look", std.time.millis(if a.hunt.trail.len() > 0 { 400 } else if a.hurried() { 500 } else { 60_000 }), Msg.Look)
         },
-        { id, a, mut v => if id == .Cell { cell_view(a, mut v) } else { options_view(a, mut v) } },
+        { id, a, mut v => match id { .Cell => cell_view(a, mut v), .Options => options_view(a, mut v), .Mark => mark_view(a, mut v) } },
         { mut a, move msg, mut _cmds => a.on(msg) },
     ) {
         if !ready {
@@ -370,29 +431,38 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
         if a.quit { r.request_quit() }
         a.hunting()
         while prints.try_recv() is .Ok(p) {
-            if p.slot == 3 { Cell.stock(p.img.w, p.img.h, p.img.pixels.view_of(), p.png.view_of()) } else { Cell.pixels(p.slot, p.img.w, p.img.h, p.img.pixels.view_of()) }
+            if p.slot == 4 { a.open_mark(move p) }
+            else if p.slot == 3 { Cell.stock(p.img.w, p.img.h, p.img.pixels.view_of(), p.png.view_of()) } else { Cell.pixels(p.slot, p.img.w, p.img.h, p.img.pixels.view_of()) }
         }
         if done.try_recv() is .Ok(d) { a.finish(move d) }
         a.next_meal()
         if a.eating is .Some(j) {
             if !a.sent { a.sent = jobs.try_send(j.again(j.recipe, j.spot)) is .Ok(_) }
         }
+        if a.side is .Some(j) { if !a.side_sent { a.side_sent = jobs.try_send(j.again(j.recipe, j.spot)) is .Ok(_) } }
+        if a.mark is .Some(m) { if m.stale && r.is_open(.Mark) {
+            let p = m.picture()
+            let id = m.image
+            let _ = r.with_window(.Mark) { mut w => id = w.replace_image(id, p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
+            a.painted_mark(id)
+            r.invalidate(.Mark)
+        } }
         let now = std.sys.Clock.now()
         let dt = std.f32.min(0.05, (now - last).to_f32() / 1.0e9)
         last = now
-        if a.stay.out {
+        if a.showing() {
             if !shown { Cell.place(a.corner.to_i32()); say("shown", 0) }
             if r.window(.Cell) is .Some(w) { a.scale = w.scale }
             a.live(dt)
         }
-        if shown && !a.stay.out {
+        if shown && !a.showing() {
             // The finished picture leaves the screen with the cell. The saved file stays where it is.
-            a.forget()
-            a.note = ""
+            // While it is being marked up the cell only steps aside.
+            if a.mark is .None { a.forget(); a.note = "" }
             Cell.result(std.bytes.of_str("").view_of())
             Cell.hide()
             say("hidden after ${Cell.frames()} frames", 0) }
-        shown = a.stay.out
+        shown = a.showing()
         a.renewing(asks, news)
         if a.renew { r.request_quit() }
         let menu = a.menu_text()
@@ -409,6 +479,9 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
     }
     0
 }
+
+/// Whether the cell is on the screen. It makes room for a picture that is being marked up.
+fn App.showing(a: App) -> bool { a.stay.out && a.mark is .None }
 
 /// Whether this is a test of updating, which cannot wait for hours.
 fn App.hurried(a: App) -> bool { if a.source is .Some(s) { s.trial } else { false } }
@@ -441,14 +514,14 @@ fn App.renewing(mut a: App, asks: std.sync.Channel<u8>, news: std.sync.Channel<N
         return
     }
     if a.now {
-        if a.eating is .Some(_) || a.queue.len() > 0 || a.hunt.trail.len() > 0 || a.changed { return }
+        if a.eating is .Some(_) || a.queue.len() > 0 || a.hunt.trail.len() > 0 || a.changed || a.mark is .Some(_) || a.side is .Some(_) { return }
         come_back(a.dir)
         a.renew = true
         a.quit = true
         return
     }
     if !a.prefs.update { return }
-    if a.stay.out || a.options || a.dragging || a.paused is .Some(_) || a.eating is .Some(_) || a.queue.len() > 0 || a.hunt.trail.len() > 0 || a.changed { return }
+    if a.stay.out || a.mark is .Some(_) || a.side is .Some(_) || a.options || a.dragging || a.paused is .Some(_) || a.eating is .Some(_) || a.queue.len() > 0 || a.hunt.trail.len() > 0 || a.changed { return }
     a.renew = true
     a.quit = true
 }
@@ -474,7 +547,7 @@ fn App.event(mut a: App, e: str) needs { std.sys.Fs, std.sys.Clock, Cell } {
     else if w[0] == "out" { a.body.scent = .None }
     else if w[0] == "tap" { a.press() }
     // A click on a picture that is still coming out does nothing: only a drag is meant this early.
-    else if w[0] == "dismiss" && a.eating is .None { Cell.result(std.bytes.of_str("").view_of()); a.forget(); a.stay.left = 0.8 }
+    else if w[0] == "dismiss" && a.eating is .None && a.side is .None { Cell.result(std.bytes.of_str("").view_of()); a.forget(); a.stay.left = 0.8 }
     else if w[0] == "into" && w.len() > 1 { a.into = e[5..e.len()].clone(); a.prefs.beside = false; a.changed = true }
     // The rest of the time the cell is on its way before the file is anywhere near it.
     else if w[0] == "drag" && a.paused is .None { a.dragging = true; a.note = ""; a.stay.show(1.0) }
@@ -534,7 +607,7 @@ fn App.order(mut a: App, path: str, k: u64, spot: At, shot: bool, near: str) nee
 }
 
 /// The same picture once more, with another recipe.
-fn Job.again(j: Job, recipe: Recipe, spot: At) -> Job { Job { path: j.path.clone(), into: j.into.clone(), name: j.name.clone(), recipe, spot, shot: j.shot } }
+fn Job.again(j: Job, recipe: Recipe, spot: At) -> Job { Job { path: j.path.clone(), into: j.into.clone(), name: j.name.clone(), recipe, spot, shot: j.shot, task: j.task, rounds: copy_rounds(j.rounds), old: j.old.clone(), first: j.first.clone(), binned: j.binned } }
 
 fn stamp_now() -> (str, str) needs { std.sys.Clock } {
     // "2026-12-30T09:41:07"
@@ -549,8 +622,8 @@ priv fn soft(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
 
 pub fn App.shown_card(a: App) -> Card {
     let (w, h) = if a.result is .Some(d) { (d.w.to_f32(), d.h.to_f32()) } else { (1.0f32, 1.0f32) }
-    // Recipe names are long: two to a row.
-    let cols: u64 = if a.buttons == .Recipes { 2 } else { 4 }
+    // Recipe names are long: two to a row. What throws away the original has a row of its own.
+    let cols: u64 = if a.buttons == .Recipes { 2 } else { 5 }
     let n = a.button_words().len()
     card(a.body.home, w, h, soft(a.hang), soft(a.near), cols, std.num.max<u64>(1, (n + cols - 1) / cols))
 }
@@ -569,31 +642,233 @@ fn App.pause(mut a: App) needs { std.sys.Clock, Cell } {
     }
 }
 
-fn show_word() -> str { if on_mac() { "show in finder" } else if on_windows() { "show in explorer" } else { "show in files" } }
-
 /// What the buttons beside a finished picture say.
 pub fn App.button_words(a: App) -> Vec<str> {
-    match a.buttons {
-        .Away => []
-        .First => ["copy", show_word(), "redo as...", "undo"]
-        .Copied => ["copied", show_word(), "redo as...", "undo"]
-        .Recipes => { let out: Vec<str> = []; for r in a.book.list { out.push(r.label().lower()) }; out }
-    }
+    if a.buttons == .Away { return [] }
+    if a.buttons == .Recipes { let out: Vec<str> = []; for r in a.book.list { out.push(r.label().lower()) }; return out }
+    let out: Vec<str> = [if a.buttons == .Copied { "copied" } else { "copy" }, "mark up", "show file", "redo", "undo"]
+    // With the first result replaced and the original in the Trash already, there is nothing left to throw away.
+    if a.last is .Some(j) { if j.rounds.len() > 0 && (j.binned || !(j.first is .None && j.shot && a.prefs.trash)) { out.push(if j.binned { "trashed" } else if rounds_word(j.rounds) == "covered" { "trash uncovered" } else { "trash the others" }) } }
+    out
 }
 
 fn App.press(mut a: App) needs { Cell } {
-    if a.hover == 0 { return }
+    if a.hover == 0 || a.side is .Some(_) || a.eating is .Some(_) { return }
     let k = a.hover - 1
     let path = if a.result is .Some(d) { d.path.clone() } else { return }
     let bytes = std.bytes.of_str(path)
+    let marked = if a.last is .Some(j) { j.rounds.len() > 0 } else { false }
     if a.buttons == .Recipes {
         if k >= a.book.list.len() { return }
         let j = if a.last is .Some(j) { j.again(a.book.list[k], exit_from(a.body.home)) } else { return }
-        if a.undo(path) { a.queue.push(move j); a.stay.show(2.0) }
+        j.task = .Eat
+        if marked { if !a.fetch_original(j) { return }; j.old = path.clone() } else { j.first = .None; if !a.undo(path) { return } }
+        a.queue.push(move j)
+        a.stay.show(2.0)
     } else if k == 0 { if Cell.copy(bytes.view_of()) == 0 { a.buttons = .Copied } }
-    else if k == 1 { Cell.reveal(bytes.view_of()) }
-    else if k == 2 { a.buttons = .Recipes }
-    else if a.undo(path) { a.stay.left = 1.5 }
+    else if k == 1 { a.begin_mark() }
+    else if k == 2 { Cell.reveal(bytes.view_of()) }
+    else if k == 3 { a.buttons = .Recipes }
+    else if k == 4 { if marked { a.unround(path) } else if a.undo(path) { a.stay.left = 1.5 } }
+    else { a.bin_others() }
+}
+
+/// Gets the original back from the Trash if it is there.
+fn App.fetch_original(mut a: App, j: Job) -> bool needs { Cell } {
+    if Cell.untrash(std.bytes.of_str(j.path).view_of()) == 0 { return true }
+    a.note = "the original is gone"
+    a.stay.show(4.0)
+    false
+}
+
+/// Puts the original back in the Trash, if that is where it belongs.
+fn App.put_away(a: App, j: Job) needs { Cell } {
+    // Only a screenshot the cell caught by itself, only when asked to, and only once the result is written.
+    if j.binned || (j.shot && a.prefs.trash) { let _ = Cell.trash(std.bytes.of_str(j.path).view_of()) }
+}
+
+/// "mark up": the picture is fetched, and its window opens as soon as it is there.
+fn App.begin_mark(mut a: App) needs { Cell } {
+    let j = if a.last is .Some(j) { j.again(j.recipe, j.spot) } else { return }
+    if !a.fetch_original(j) { return }
+    // Something is about to be hidden, so what shows it must not be pasted by accident.
+    Cell.uncopy()
+    j.task = .Peek
+    a.set_aside(move j)
+}
+
+fn App.set_aside(mut a: App, move j: Job) { a.side = .Some(move j); a.side_sent = false }
+
+/// Opens the window for marking, in the corner where the cell is.
+fn App.open_mark(mut a: App, move p: Print) needs { Cell } {
+    let room: Vec<f32> = []
+    let said = text_from { mut o => Cell.room(mut o) }
+    for w in said.split(" ") { room.push(try { w.parse_i64()?.to_f32() } catch { _ => 0.0 }) }
+    while room.len() < 8 { room.push(if room.len() % 4 < 2 { 0.0 } else { 800.0 }) }
+    let corner = a.corner
+    let (size, pic) = mark_size(p.w.to_f32(), p.h.to_f32(), room[6], room[7])
+    let origin = mark_place(corner, size, room, on_mac())
+    a.mark = .Some(Marking { k: p.img.w.to_f32() / p.w.to_f32(), w: p.w, h: p.h, base: move p.img, seed: (a.clock * 1000.0).to_u64() + 1, size, origin, pic })
+}
+
+/// The marks as they are, drawn into the small copy, for the screen.
+fn Marking.picture(m: Marking) -> image.Image {
+    let p = image.Image { w: m.base.w, h: m.base.h, pixels: m.base.pixels.clone() }
+    let all = m.marks.clone()
+    if m.pen is .Some(x) { if x.tool == .Crop { all = without_crop(all) }; all.push(x) }
+    draw_marks(mut p, all, m.k)
+    if crop_of(all) is .Some(c) { dim_crop(mut p, c, m.k, 2.0 * m.base.w.to_f32() / m.pic.w) }
+    p
+}
+
+fn without_crop(marks: Vec<Mark>) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    for m in marks { if m.tool != .Crop { out.push(m) } }
+    out
+}
+
+/// The pointer on the picture, in points from its corner. Drawing makes a mark, a click takes one away.
+pub fn Marking.draw(mut m: Marking, kind: ui.DragKind, at: At) {
+    let px = m.w.to_f32() / m.pic.w
+    let p = At { x: std.f32.max(0.0, std.f32.min(m.w.to_f32(), at.x * px)), y: std.f32.max(0.0, std.f32.min(m.h.to_f32(), at.y * px)) }
+    if kind == .Start { m.seed += 1; m.pen = .Some(Mark { tool: m.tool, a: p, b: p, seed: m.seed }); return }
+    let pen = if m.pen is .Some(x) { x } else { return }
+    m.stale = true
+    if kind == .Cancel { m.pen = .None; return }
+    pen.b = p
+    if kind == .Move { m.pen = .Some(pen); return }
+    m.pen = .None
+    // A hand that shakes a little while clicking is not drawing.
+    if gap(pen.a, pen.b) < 5.0 * px {
+        if mark_at(m.marks, pen.a, 6.0 * px) is .Some(i) { try { m.marks.remove(i)? } catch { _ => return } }
+        return
+    }
+    if pen.tool == .Crop { m.marks = without_crop(m.marks) }
+    m.marks.push(pen)
+}
+
+/// Whether there is something to see of the mark being drawn. The words step aside for it.
+pub fn Marking.drawing(m: Marking) -> bool { if m.pen is .Some(p) { gap(p.a, p.b) > 5.0 * m.w.to_f32() / m.pic.w } else { false } }
+
+fn App.painted_mark(mut a: App, id: ui.ImageId) {
+    match move a.mark {
+        .Some(m) => { m.image = id; m.stale = false; a.mark = .Some(move m) }
+        .None => a.mark = .None
+    }
+}
+
+/// What a press or a stroke does in the window for marking. Says whether it was one of those.
+fn App.marked(mut a: App, msg: Msg) -> bool {
+    match move a.mark {
+        .Some(m) => {
+            let mine = true
+            match msg {
+                .Pick(i) => m.tool = TOOLS[i]
+                .Pen(kind, at) => m.draw(kind, at)
+                .Unmark => { if m.marks.len() > 0 { m.marks.truncate(m.marks.len() - 1); m.stale = true } }
+                _ => mine = false
+            }
+            a.mark = .Some(move m)
+            mine
+        }
+        .None => { a.mark = .None; false }
+    }
+}
+
+/// Closes the window for marking. With marks, the marked picture is made and copied.
+fn App.end_mark(mut a: App, use: bool) needs { Cell } {
+    let marks: Vec<Mark> = if a.mark is .Some(m) { m.marks.clone() } else { return }
+    a.mark = .None
+    let j = if a.last is .Some(j) { j.again(j.recipe, j.spot) } else { return }
+    let path = if a.result is .Some(d) { d.path.clone() } else { "" }
+    a.stay.show(3.0)
+    if !use || marks.len() == 0 {
+        a.put_away(j)
+        Cell.result(std.bytes.of_str(path).view_of())
+        return
+    }
+    if j.rounds.len() > 0 { j.old = path.clone() }
+    else if a.prefs.over {
+        // Instead of the first result, under the same name. Undo makes that one again.
+        let _ = Cell.trash(std.bytes.of_str(path).view_of())
+        j.first = .None
+    }
+    j.rounds.push(Round { marks: move marks })
+    a.quietly(move j)
+}
+
+/// Makes a file with nothing to see. The old picture is off the screen until the new one is there.
+fn App.quietly(mut a: App, move j: Job) needs { Cell } {
+    j.task = .Quiet
+    Cell.result(std.bytes.of_str("").view_of())
+    Cell.stock(0, 0, [], [])
+    a.outcome = .None
+    a.hang = 0.0
+    a.buttons = .Away
+    a.set_aside(move j)
+}
+
+/// Takes back the marks of the last round. The clipboard keeps what it has: that hides more, not less.
+fn App.unround(mut a: App, path: str) needs { Cell } {
+    let j = if a.last is .Some(j) { j.again(j.recipe, j.spot) } else { return }
+    if !a.fetch_original(j) { return }
+    if j.rounds.len() > 0 { j.rounds.truncate(j.rounds.len() - 1) }
+    j.old = path.clone()
+    if j.binned {
+        j.binned = false
+        let back = if j.first is .Some(f) { Cell.untrash(std.bytes.of_str(f.path).view_of()) == 0 } else { false }
+        if !back && j.rounds.len() == 0 { j.first = .None }
+    }
+    a.quietly(move j)
+}
+
+/// Throws away what still shows everything: the first result and the original.
+fn App.bin_others(mut a: App) needs { Cell } {
+    let j = if a.last is .Some(j) { j.again(j.recipe, j.spot) } else { return }
+    if j.binned { return }
+    let gone = true
+    if j.first is .Some(f) { if Cell.untrash(std.bytes.of_str(f.path).view_of()) == 0 { gone = Cell.trash(std.bytes.of_str(f.path).view_of()) == 0 } }
+    // A caught screenshot may be there already.
+    if !(j.shot && a.prefs.trash) { gone = Cell.trash(std.bytes.of_str(j.path).view_of()) == 0 && gone }
+    if gone { j.binned = true; a.last = .Some(move j) } else { a.note = "can't move them to the trash"; a.stay.show(5.0) }
+}
+
+/// The end of work without a meal.
+fn App.finish_side(mut a: App, move d: Done) needs { Cell } {
+    let j = if a.side is .Some(j) { j.again(j.recipe, j.spot) } else { return }
+    a.side = .None
+    if d.why != "" { a.note = d.why.clone(); a.stay.show(5.0) }
+    if j.task == .Peek {
+        if d.why != "" { a.put_away(j) } else if a.mark is .Some(_) { Cell.result(std.bytes.of_str("").view_of()) }
+        return
+    }
+    if d.why == "" { a.settle_result(move d, move j, true); a.stay.left = 0.0; a.stay.show(std.num.max(a.prefs.linger, 2).to_f32()) }
+    else {
+        // The picture from before is still there, except where it was to be replaced.
+        a.put_away(j)
+        if a.result is .Some(o) {
+            let _ = Cell.untrash(std.bytes.of_str(o.path).view_of())
+            Cell.result(std.bytes.of_str(o.path).view_of())
+        }
+    }
+    a.outcome = .Some(true)
+}
+
+/// A new result is there: it goes on the clipboard, and what it replaces goes to the Trash.
+fn App.settle_result(mut a: App, move d: Done, move j: Job, quiet: bool) needs { Cell } {
+    let bytes = std.bytes.of_str(d.path)
+    a.hunt.own(base(d.path))
+    let _ = Cell.picture(2, bytes.view_of())
+    // "copy" ends a round of marks, whatever the setting. Undo leaves the clipboard alone.
+    let undone = quiet && (if a.last is .Some(l) { l.rounds.len() > j.rounds.len() } else { false })
+    if (quiet && !undone) || (!quiet && a.prefs.copy) { let _ = Cell.copy(bytes.view_of()) }
+    if j.old != "" && j.old != d.path { let _ = Cell.trash(std.bytes.of_str(j.old).view_of()) }
+    if j.path != d.path { a.put_away(j) }
+    if quiet { Cell.result(bytes.view_of()); a.taken = false }
+    j.old = ""
+    if j.rounds.len() == 0 { j.first = .Some(d.clone()) }
+    a.last = .Some(move j)
+    a.result = .Some(move d)
 }
 
 /// The result goes to the Trash. The original comes back out of it, if it was put there.
@@ -608,9 +883,11 @@ fn App.undo(mut a: App, path: str) -> bool needs { Cell } {
 }
 
 fn App.next_meal(mut a: App) needs { Cell } {
-    if a.eating is .Some(_) || a.queue.len() == 0 { return }
+    if a.eating is .Some(_) || a.side is .Some(_) || a.mark is .Some(_) || a.queue.len() == 0 { return }
     let j = try { a.queue.remove(0)? } catch { _ => return }
-    let _ = Cell.picture(1, std.bytes.of_str(j.path).view_of())
+    let _ = Cell.picture(1, std.bytes.of_str(j.food()).view_of())
+    // So that a copy can never carry the picture before this one.
+    Cell.stock(0, 0, [], [])
     Cell.result(std.bytes.of_str("").view_of())
     a.forget()
     a.sent = false
@@ -622,18 +899,10 @@ fn App.next_meal(mut a: App) needs { Cell } {
 }
 
 fn App.finish(mut a: App, move d: Done) needs { Cell } {
+    if a.side is .Some(_) && a.side_sent { a.finish_side(move d); return }
     a.outcome = .Some(d.why == "")
-    if d.why == "" {
-        a.hunt.own(base(d.path))
-        let _ = Cell.picture(2, std.bytes.of_str(d.path).view_of())
-        if a.prefs.copy { let _ = Cell.copy(std.bytes.of_str(d.path).view_of()) }
-        if a.eating is .Some(j) {
-            a.last = .Some(j.again(j.recipe, j.spot))
-            // Only a screenshot the cell caught by itself, only when asked to, and only once the result is written.
-            if j.shot && a.prefs.trash && j.path != d.path { let _ = Cell.trash(std.bytes.of_str(j.path).view_of()) }
-        }
-    } else { a.note = d.why.clone() }
-    a.result = .Some(move d)
+    if d.why == "" { if a.eating is .Some(j) { a.settle_result(move d, j.again(j.recipe, j.spot), false) } }
+    else { a.note = d.why.clone(); a.result = .Some(move d) }
 }
 
 fn App.live(mut a: App, dt: f32) needs { Cell } {
@@ -670,7 +939,7 @@ fn App.live(mut a: App, dt: f32) needs { Cell } {
     if !resting || hands & 1 == 0 { a.buttons = .Away } else if a.buttons == .Away { a.buttons = .First }
     if hands & 2 == 0 { a.dragging = false; a.body.scent = .None }
     let keep = resting && a.prefs.linger == 0 && !a.taken
-    a.stay.live(dt, a.eating is .Some(_) || a.dragging || keep || hands & 1 == 1)
+    a.stay.live(dt, a.eating is .Some(_) || a.side is .Some(_) || a.dragging || keep || hands & 1 == 1)
 }
 
 fn base(p: str) -> str { try { std.path.file_name(p)? } catch { _ => p.clone() } }
@@ -738,11 +1007,13 @@ fn App.choose(mut a: App, p: Prefs) needs { Cell } {
 
 fn App.on(mut a: App, move msg: Msg) needs { std.sys.Clock, Cell } {
     let c = a.book.cur
+    if a.marked(msg) { return }
+    if msg is .Leave || msg is .Stamp { a.end_mark(msg is .Stamp); return }
     if msg is .Tick || msg is .Look { if msg is .Look { a.look_now = true }; return }
     let sure = a.sure
     a.sure = false
     match move msg {
-        .Tick => return
+        .Tick | .Pick(_) | .Pen(_, _) | .Unmark | .Leave | .Stamp => return
         .Look => { a.look_now = true; return }
         .Close => { a.options = false; return }
         .Tab(i) => { a.tab = i; return }

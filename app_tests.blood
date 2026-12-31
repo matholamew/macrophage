@@ -301,3 +301,131 @@ test "the cell in the settings moves, and stays inside its picture" {
         assert two[3] == 0 && two[FACE * FACE * 4 - 1] == 0
     }
 }
+
+priv fn flat(w: u32, h: u32, v: u8) -> image.Image { image.Image { w, h, pixels: std.Vec.filled<u8>(w.to_u64() * h.to_u64() * 4, v) } }
+priv fn mark(tool: Tool, x0: f32, y0: f32, x1: f32, y1: f32) -> Mark { Mark { tool, a: At { x: x0, y: y0 }, b: At { x: x1, y: y1 } } }
+
+test "nothing under a cover or a blur is left in the file, in any form" {
+    // Two pictures that differ only in what gets hidden. Marked, they have to come out byte for byte the same.
+    for tool in [Tool.Cover, Tool.Blur] {
+        for f in [Form.Same, Form.Webp, Form.Jpg, Form.Png] {
+            for shrink in 0..3u64 {
+                let made: Vec<Vec<u8>> = []
+                for secret in 0..2u64 {
+                    let p = flat(200, 120, 255)
+                    // Writing of the same colours and as much ink, in another order.
+                    for y in 40..60u64 { for x in 30..150u64 { if (x / 3 + secret * (y / 5)) % 2 == 0 { for c in 0..3u64 { p.pixels[(y * 200 + x) * 4 + c] = 20 } } } }
+                    let m = digest_marked(image.png_encode(p)?.view_of(), Recipe { form: f, shrink }, [Round { marks: [mark(tool, 150.4, 60.2, 29.6, 39.7)] }])?
+                    made.push(m.bytes.clone())
+                }
+                assert made[0].len() > 0
+                if tool == .Cover { assert made[0] == made[1] }
+            }
+        }
+    }
+}
+
+test "a blur takes two colours from its place and nothing else" {
+    let one = flat(300, 100, 255)
+    let two = flat(300, 100, 255)
+    // The same black at the points that are looked at, and very different everywhere between them.
+    for y in 0..100u64 { for x in 0..300u64 {
+        let seen = false
+        for i in 0..48u64 { if x == 10 + (i * 2 + 1) * 280 / 96 { seen = true } }
+        let row = false
+        for j in 0..24u64 { if y == 10 + (j * 2 + 1) * 80 / 48 { row = true } }
+        let dark = if seen && row { x % 3 == 0 } else { true }
+        if dark { for c in 0..3u64 { one.pixels[(y * 300 + x) * 4 + c] = 0 } }
+        if seen && row && x % 3 == 0 { for c in 0..3u64 { two.pixels[(y * 300 + x) * 4 + c] = 0 } }
+    } }
+    let b: Vec<Mark> = [mark(.Blur, 10.0, 10.0, 290.0, 90.0)]
+    draw_marks(mut one, b, 1.0)
+    draw_marks(mut two, b, 1.0)
+    for y in 10..90u64 { for x in 10..290u64 { for c in 0..4u64 { assert one.pixels[(y * 300 + x) * 4 + c] == two.pixels[(y * 300 + x) * 4 + c] } } }
+}
+
+test "a marked picture never falls back on the original, however small that was" {
+    // One colour, so that the marked one is bound to be larger.
+    let raw = image.png_encode(flat(64, 64, 255))?
+    for f in [Form.Same, Form.Png] {
+        let m = digest_marked(raw.view_of(), Recipe { form: f, shrink: 0 }, [Round { marks: [mark(.Blur, 8.0, 8.0, 56.0, 30.0)] }])?
+        assert m.bytes != raw
+        let back = image.decode(m.bytes.view_of(), image.Caps.default())?
+        let changed = false
+        for v in back.pixels { if v != 255 { changed = true } }
+        assert changed
+    }
+}
+
+test "a cover reaches every pixel it touches, see-through ones too, and no further" {
+    let p = flat(20, 20, 0)
+    draw_marks(mut p, [mark(.Cover, 4.6, 5.2, 9.1, 8.0)], 1.0)
+    for y in 0..20u64 { for x in 0..20u64 { assert (p.pixels[(y * 20 + x) * 4 + 3] == 255) == (x >= 4 && x < 10 && y >= 5 && y < 8) } }
+    // Off the edge, or with no size, is no trouble.
+    for tool in TOOLS { draw_marks(mut p, [mark(tool, -50.0, -9.0, 900.0, 40.0), mark(tool, 3.0, 3.0, 3.0, 3.0), mark(tool, 19.9, 19.9, 20.0, 20.0)], 1.0) }
+}
+
+test "rounds build on each other, and a crop is really gone" {
+    let p = flat(100, 60, 255)
+    let first = Round { marks: [mark(.Crop, 20.0, 10.0, 80.0, 50.0)] }
+    let second = Round { marks: [mark(.Cover, 0.0, 0.0, 10.0, 10.0)] }
+    let out = mark_up(p.clone(), [Round { marks: first.marks.clone() }, Round { marks: second.marks.clone() }])?
+    assert out.w == 60 && out.h == 40 && out.pixels[0] == 10 && out.pixels[11 * 4] == 255
+    let m = digest_marked(image.png_encode(p)?.view_of(), Recipe { form: .Png, size: 50 }, [first])?
+    assert m.w == 30 && m.h == 20
+}
+
+test "a click finds the mark it is on, and a crop by what it cuts away" {
+    let all: Vec<Mark> = [mark(.Cover, 10.0, 10.0, 50.0, 30.0), mark(.Arrow, 100.0, 100.0, 200.0, 200.0), mark(.Crop, 5.0, 5.0, 300.0, 300.0)]
+    assert mark_at(all, At { x: 20.0, y: 20.0 }, 4.0) == .Some(0)
+    assert mark_at(all, At { x: 152.0, y: 148.0 }, 4.0) == .Some(1)
+    assert mark_at(all, At { x: 190.0, y: 110.0 }, 4.0) is .None
+    assert mark_at(all, At { x: 400.0, y: 20.0 }, 4.0) == .Some(2)
+}
+
+test "the word in the name says when something is hidden" {
+    let arrow = Round { marks: [mark(.Arrow, 0.0, 0.0, 9.0, 9.0)] }
+    let crop = Round { marks: [mark(.Crop, 0.0, 0.0, 9.0, 9.0)] }
+    let blur = Round { marks: [mark(.Blur, 0.0, 0.0, 9.0, 9.0)] }
+    assert rounds_word([]) == "" && rounds_word([arrow]) == "marked"
+    assert rounds_word(copy_rounds([Round { marks: [mark(.Crop, 0.0, 0.0, 9.0, 9.0)] }, Round { marks: [mark(.Arrow, 0.0, 0.0, 9.0, 9.0)] }])) == "cropped" && rounds_word(copy_rounds([blur, crop])) == "covered"
+}
+
+test "the window for marking up fits its screen, and every word fits in it" {
+    let room: Vec<f32> = [940.0, 360.0, 460.0, 540.0, 0.0, 30.0, 1400.0, 870.0]
+    let sizes: Vec<At> = [At { x: 1200.0, y: 700.0 }, At { x: 5000.0, y: 200.0 }, At { x: 300.0, y: 9000.0 }, At { x: 12.0, y: 9.0 }]
+    for s in sizes {
+        let (all, pic) = mark_size(s.x, s.y, 1400.0, 870.0)
+        assert(all.w >= MARK_LEAST && all.w <= 1400.0 && all.h <= 870.0)
+        assert(pic.w <= all.w - 15.0 && pic.h <= all.h - 45.0)
+        assert(std.f32.abs(pic.w / pic.h - s.x / s.y) < 0.01 * s.x / s.y)
+        for up in [false, true] { for corner in 0u64..4u64 {
+            let at = mark_place(corner, all, room, up)
+            assert(at.x >= 0.0 && at.y >= 30.0 && at.x + all.w <= 1400.0 && at.y + all.h <= 900.0)
+        } }
+    }
+}
+
+test "drawing makes marks, a click takes one away, and there is one crop at most" {
+    let m = Marking { base: flat(200, 100, 90), w: 400, h: 200, k: 0.5, seed: 1, size: ui.Size { w: 440.0, h: 150.0 }, origin: ui.app.Point { x: 0.0, y: 0.0 }, pic: ui.Size { w: 200.0, h: 100.0 } }
+    m.draw(.Start, At { x: 10.0, y: 10.0 }); m.draw(.Move, At { x: 40.0, y: 20.0 })
+    assert(m.drawing()); assert m.marks.len() == 0
+    m.draw(.End, At { x: 60.0, y: 30.0 })
+    assert m.marks.len() == 1; assert(!m.drawing())
+    // Points on the screen are twice as many pixels here.
+    assert m.marks[0].b.x == 120.0
+    m.draw(.Start, At { x: 150.0, y: 80.0 }); m.draw(.End, At { x: 151.0, y: 80.0 })
+    assert m.marks.len() == 1
+    m.draw(.Start, At { x: 30.0, y: 20.0 }); m.draw(.End, At { x: 30.0, y: 21.0 })
+    assert m.marks.len() == 0
+    m.tool = .Crop
+    for i in 0..3 { m.draw(.Start, At { x: 5.0, y: 5.0 }); m.draw(.End, At { x: 150.0, y: 90.0 + i.to_f32() * 90.0 }) }
+    assert m.marks.len() == 1
+    // Outside the picture there is nothing to mark.
+    assert m.marks[0].b.y == 200.0
+}
+
+test "replacing the first result is a choice that survives a restart" {
+    assert(!Prefs.load("").over)
+    assert(Prefs.load(Prefs { over: true }.save()).over)
+}

@@ -343,6 +343,14 @@ int32_t mg_untrash(const uint8_t *p, size_t n) {
 
 // The file for Finder and mail, the picture itself for everything else. Few apps can paste WebP,
 // so a WebP comes with a PNG of the same picture.
+static NSInteger g_copied = -1;           // the clipboard's count when this app last wrote to it
+void mg_uncopy(void) {
+    @autoreleasepool {
+        NSPasteboard *b = NSPasteboard.generalPasteboard;
+        if (b.changeCount == g_copied) [b clearContents];
+    }
+}
+
 int32_t mg_copy(const uint8_t *p, size_t n) {
     @autoreleasepool {
         NSString *path = str(p, n), *end = path.pathExtension.lowercaseString;
@@ -359,7 +367,9 @@ int32_t mg_copy(const uint8_t *p, size_t n) {
         }
         NSPasteboard *b = NSPasteboard.generalPasteboard;
         [b clearContents];
-        return [b writeObjects:@[item]] ? 0 : -1;
+        BOOL done = [b writeObjects:@[item]];
+        g_copied = b.changeCount;
+        return done ? 0 : -1;
     }
 }
 
@@ -411,6 +421,13 @@ void mg_place(int32_t corner) {
     }
 }
 
+// Where the cell's window is, and the free part of its screen. The Mac counts from the bottom left.
+int64_t mg_room(uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSRect w = g_touch.window.frame, r = (g_touch.window.screen ?: NSScreen.mainScreen).visibleFrame;
+        return give([NSString stringWithFormat:@"%d %d %d %d %d %d %d %d", (int)w.origin.x, (int)w.origin.y, (int)w.size.width, (int)w.size.height, (int)r.origin.x, (int)r.origin.y, (int)r.size.width, (int)r.size.height], out, cap);
+    }
+}
 
 int32_t mg_attach(uint64_t host, const uint8_t *msl, size_t n) {
     @autoreleasepool {

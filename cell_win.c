@@ -79,7 +79,7 @@ uint64_t mg_frames(void) { return (uint64_t)g_frames; }
 
 // ---- What is where ----
 
-enum { TELL_TRAY = WM_APP + 1, TELL_MENU, TELL_COPY, TELL_TRASH, TELL_UNTRASH, TELL_CHOOSE, TELL_REVEAL, TELL_OPEN, TELL_SETTINGS };
+enum { TELL_TRAY = WM_APP + 1, TELL_MENU, TELL_COPY, TELL_UNCOPY, TELL_TRASH, TELL_UNTRASH, TELL_CHOOSE, TELL_REVEAL, TELL_OPEN, TELL_SETTINGS };
 static const wchar_t kClass[] = L"MacrophageCell";
 static HWND g_win, g_labels;           // the cell, and Blood's own window with the labels
 static int g_px, g_py, g_pw, g_ph;     // the window, in pixels
@@ -108,6 +108,20 @@ static void settle(void) {
     g_px = g_corner & 1 ? m.rcWork.right - g_pw : m.rcWork.left;
     g_py = g_corner & 2 ? m.rcWork.top : m.rcWork.bottom - g_ph;
     unlock();
+}
+
+// Where the cell's window is, and the free part of its screen, in points of that screen.
+int64_t mg_room(uint8_t *out, size_t cap) {
+    lock();
+    float s = g_scale > 0 ? g_scale : 1;
+    RECT c = { g_px, g_py, g_px + g_pw, g_py + g_ph };
+    unlock();
+    MONITORINFO m = { .cbSize = sizeof m };
+    if (!GetMonitorInfoW(MonitorFromRect(&c, MONITOR_DEFAULTTONEAREST), &m)) return 0;
+    char t[160];
+    snprintf(t, sizeof t, "%d %d %d %d %d %d %d %d", (int)(c.left / s), (int)(c.top / s), (int)((c.right - c.left) / s), (int)((c.bottom - c.top) / s),
+             (int)(m.rcWork.left / s), (int)(m.rcWork.top / s), (int)((m.rcWork.right - m.rcWork.left) / s), (int)((m.rcWork.bottom - m.rcWork.top) / s));
+    return give(t, out, cap);
 }
 
 // ---- Drawing ----
@@ -475,8 +489,9 @@ static uint32_t g_stock_w, g_stock_h;
 void mg_stock(uint32_t w, uint32_t h, const uint8_t *px, size_t n, const uint8_t *png, size_t m) {
     (void)png; (void)m;
     if (n < (size_t)w * h * 4) return;
-    uint8_t *q = malloc(n + 1);
-    memcpy(q, px, n);
+    // Nothing: until the next picture is ready there is none to hand out.
+    uint8_t *q = n ? malloc(n) : NULL;
+    if (q) memcpy(q, px, n);
     lock();
     free(g_stock);
     g_stock = q; g_stock_w = w; g_stock_h = h;
@@ -524,6 +539,15 @@ static LRESULT copy_file(const wchar_t *path) {
     if (b && !SetClipboardData(CF_DIB, b)) GlobalFree(b);
     CloseClipboard();
     return 0;
+}
+
+// What is on the clipboard goes, if it came from here.
+static void uncopy(void) {
+    int tries = 0;
+    if (GetClipboardOwner() != g_win) return;
+    while (!OpenClipboard(g_win)) { if (++tries == 20) return; Sleep(10); }
+    if (GetClipboardOwner() == g_win) EmptyClipboard();
+    CloseClipboard();
 }
 
 // ---- Screenshots that are only copied ----
@@ -945,6 +969,7 @@ static LRESULT CALLBACK on_message(HWND w, UINT m, WPARAM a, LPARAM b) {
     case WM_ENDSESSION: case WM_CLOSE: if (m == WM_CLOSE || a) post("menu quit"); return 0;
     case TELL_TRAY: if (LOWORD(b) == WM_LBUTTONUP || LOWORD(b) == WM_RBUTTONUP) show_menu(); return 0;
     case TELL_COPY: return copy_file((const wchar_t *)b);
+    case TELL_UNCOPY: uncopy(); return 0;
     case TELL_TRASH: return to_bin((const wchar_t *)b);
     case TELL_UNTRASH: return from_bin((const wchar_t *)b);
     case TELL_CHOOSE: choose_folder(); return 0;
@@ -979,6 +1004,7 @@ static DWORD WINAPI own_thread(void *ready) {
 }
 
 static LRESULT tell(UINT what, const uint8_t *p, size_t n) { wchar_t *w = wide_path(p, n); LRESULT r = g_win ? SendMessageW(g_win, what, 0, (LPARAM)w) : -1; free(w); return r; }
+void mg_uncopy(void) { if (g_win) SendMessageW(g_win, TELL_UNCOPY, 0, 0); }
 int32_t mg_copy(const uint8_t *p, size_t n) { return (int32_t)tell(TELL_COPY, p, n); }
 int32_t mg_trash(const uint8_t *p, size_t n) { return (int32_t)tell(TELL_TRASH, p, n); }
 int32_t mg_untrash(const uint8_t *p, size_t n) { return (int32_t)tell(TELL_UNTRASH, p, n); }

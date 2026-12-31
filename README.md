@@ -20,8 +20,18 @@ file per system, in Objective-C or C, for the parts Blood does not cover.
 - you pick "show the cell" in its menu
 
 Drag the finished picture out as soon as it leaves the cell. It hangs there for 30 seconds, and then both leave.
-Point at it and it grows, with its size before and after and four buttons: copy, show in the file manager, redo with
-another blood type, undo. A click on it puts it away. The file stays in `~/Pictures/Macrophage`.
+Point at it and it grows, with its size before and after and five words: copy, mark up, show file, redo (with another
+blood type) and undo. A click on it puts it away. The file stays in `~/Pictures/Macrophage`.
+
+**Mark up** hides what others should not see, before you paste it. Drag over it to blur or cover it, draw an arrow, or
+crop. Click a mark to take it away. "copy" (or Enter) saves the marked picture beside the first one, with "covered",
+"cropped" or "marked" in its name, and copies it. "cancel" (or Escape) changes nothing.
+
+- The blur is not made from what is under it: it is made up, in two colours from that spot, so it can't be undone from
+  the file. The first result and the original still show everything; "trash uncovered" moves both to the Trash.
+- "mark up" takes the first picture off the clipboard, if it is still there. A clipboard history, such as the one in
+  Windows, keeps its own copy, which macrophage cannot remove.
+- "undo" takes the marks back, one round at a time.
 
 ## Get it
 
@@ -62,7 +72,7 @@ In the menu bar or tray icon, with Control+Option+M (Ctrl+Alt+M on Windows and L
 - **catch**: whether to catch new screenshots, whether to skip small ones, and whether to come out for a drag
 - **convert**: up to four blood types, each a saved set of choices: format (same, WebP, JPG, PNG), colors, JPG quality,
   width (a percentage, a number of pixels, or Retina to normal size) and a limit for the size of the file
-- **save**: whether each result is copied, which folder it goes in, its name, with `{name}`, `{date}` and `{time}`, and
+- **save**: whether each result is copied, whether a marked-up picture replaces the first result, which folder it goes in, its name, with `{name}`, `{date}` and `{time}`, and
   whether to keep the original (the usual setting) or move it to the Trash once the result is saved
 - **app**: which corner, how long a result stays, opening at login, and updates
 
@@ -148,6 +158,7 @@ runs for `main` alone. On a free account GitHub can only limit them like that in
 | `hunt.blood` | which screenshots are new and finished, how long the cell stays, the choices |
 | `meal.blood` | the cell's movements, as numbers over time |
 | `cell.blood` | the cell itself, a shader |
+| `mark.blood` | blur, cover, arrow and crop, drawn into the picture |
 | `recipe.blood`, `quantize.blood`, `png.blood` | turning pictures into other pictures |
 | `update.blood` | finding, checking and installing a newer version |
 | `view.blood` | labels and the options window |

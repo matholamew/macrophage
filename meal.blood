@@ -39,6 +39,25 @@ pub fn card(home: At, w: f32, h: f32, out: f32, near: f32, cols: u64, rows: u64)
         grid: At { x: x + PAD, y: y + pad + ph + NOTE }, wide: cw - 2.0 * PAD, cols, rows,
     }
 }
+/// How large the window for marking up a picture of `w` by `h` pixels is, and the picture in it, on a
+/// screen with `sw` by `sh` points free. Large enough to aim at a line of text, never the whole screen.
+pub fn mark_size(w: f32, h: f32, sw: f32, sh: f32) -> (ui.Size, ui.Size) {
+    let k = std.f32.min(1.0, std.f32.min((std.f32.max(MARK_LEAST, sw * 0.66) - 16.0) / w, std.f32.max(120.0, sh * 0.8 - 50.0) / h))
+    // A small crop is shown larger, or nobody could aim at it.
+    if w * k < 300.0 && h * k < 200.0 { k = std.f32.min(300.0 / w, 200.0 / h) }
+    let pic = ui.Size { w: std.f32.max(1.0, w * k), h: std.f32.max(1.0, h * k) }
+    (ui.Size { w: std.f32.ceil(std.f32.max(MARK_LEAST, pic.w + 16.0)), h: std.f32.ceil(pic.h + 50.0) }, pic)
+}
+/// Its row of words needs this much.
+pub const MARK_LEAST: f32 = 440.0
+
+/// Where that window goes: in the same corner as the cell's own, and all of it on the screen. `room` is what `mg_room` says.
+pub fn mark_place(corner: u64, size: ui.Size, room: Vec<f32>, upwards: bool) -> ui.app.Point {
+    let x = if corner & 1 == 1 { room[0] + room[2] - size.w - 8.0 } else { room[0] + 8.0 }
+    let low = (corner & 2 == 2) == upwards
+    let y = if low { room[1] + room[3] - size.h - 8.0 } else { room[1] + 8.0 }
+    ui.app.Point { x: std.f32.max(room[4], std.f32.min(room[4] + room[6] - size.w, x)), y: std.f32.max(room[5], std.f32.min(room[5] + room[7] - size.h, y)) }
+}
 /// Where a caught screenshot comes in.
 pub fn door(home: At) -> At { At { x: home.x + 215.0 * inward(home).x, y: home.y } }
 pub const BIG: f32 = 100.0

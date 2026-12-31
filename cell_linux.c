@@ -182,6 +182,19 @@ static void settle(void) {
 }
 void mg_place(int32_t corner) { g_corner = corner; g_replace = true; }
 
+// Where the cell's window is, and the free part of its screen, in points.
+int64_t mg_room(uint8_t *out, size_t cap) {
+    int x, y, w, h;
+    free_area(&x, &y, &w, &h);
+    pthread_mutex_lock(&g_mu);
+    float s = g_scale;
+    char *t = fmt("%d %d %d %d %d %d %d %d", (int)(g_px / s), (int)(g_py / s), (int)(g_pw / s), (int)(g_ph / s), (int)(x / s), (int)(y / s), (int)(w / s), (int)(h / s));
+    pthread_mutex_unlock(&g_mu);
+    int64_t n = give(t, out, cap);
+    free(t);
+    return n;
+}
+
 static void move_to(int x, int y) {
     uint32_t v[] = { (uint32_t)x, (uint32_t)y };
     xcb_configure_window(g_x, g_win, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, v);
@@ -531,6 +544,16 @@ void mg_stock(uint32_t w, uint32_t h, const uint8_t *px, size_t n, const uint8_t
     g_stock = (Bytes){ malloc(m + 1), m };
     memcpy(g_stock.p, png, m);
     pthread_mutex_unlock(&g_mu);
+}
+
+// What is on the clipboard goes, if it came from here. Until the next one is ready there is no PNG to hand out.
+void mg_uncopy(void) {
+    pthread_mutex_lock(&g_mu);
+    free(g_clip_file.p); free(g_clip_path); free(g_clip_png.p); free(g_stock.p);
+    g_clip_file = g_clip_png = g_stock = (Bytes){ 0 };
+    g_clip_path = NULL;
+    pthread_mutex_unlock(&g_mu);
+    order(strdup("uncopy"));
 }
 
 static Bytes read_file(const char *path) {
@@ -982,6 +1005,11 @@ static void choose(void) {
 
 static void obey(char *o) {
     if (!strcmp(o, "copy")) xcb_set_selection_owner(g_x, g_win, g_atom[A_CLIPBOARD], XCB_CURRENT_TIME);
+    else if (!strcmp(o, "uncopy")) {
+        xcb_get_selection_owner_reply_t *r = xcb_get_selection_owner_reply(g_x, xcb_get_selection_owner(g_x, g_atom[A_CLIPBOARD]), NULL);
+        if (r && r->owner == g_win) xcb_set_selection_owner(g_x, 0, g_atom[A_CLIPBOARD], XCB_CURRENT_TIME);
+        free(r);
+    }
     else if (!strncmp(o, "open ", 5)) run("xdg-open", o + 5);
     else if (!g_bus) return;
     else if (!strcmp(o, "menu")) sd_bus_emit_signal(g_bus, "/MenuBar", "com.canonical.dbusmenu", "LayoutUpdated", "ui", ++g_menu_turn, 0);

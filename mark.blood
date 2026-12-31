@@ -1,0 +1,265 @@
+/// Marking a picture up: hiding a part, pointing at something, cutting the rest away. The marks go into
+/// the pixels themselves, so nothing of what is under them is left in the file.
+namespace macrophage
+
+@derive(Copy, Eq, Show)
+pub enum Tool { Blur, Cover, Arrow, Crop }
+
+pub const TOOLS: [Tool; 4] = [Tool.Blur, Tool.Cover, Tool.Arrow, Tool.Crop]
+
+pub fn Tool.word(t: Tool) -> str { match t { .Blur => "blur", .Cover => "cover", .Arrow => "arrow", .Crop => "crop" } }
+
+/// One mark, from where the pointer went down to where it was let go, in pixels of the picture as it was
+/// at the start of its round. `seed` makes one blur differ from another.
+@derive(Copy, Eq)
+pub struct Mark { tool: Tool, a: At, b: At, seed: u64 = 1 }
+
+/// The marks made between "mark up" and "copy". A later round starts from what an earlier one left.
+pub struct Round { marks: Vec<Mark> }
+
+pub fn copy_rounds(rounds: Vec<Round>) -> Vec<Round> {
+    let out: Vec<Round> = []
+    for r in rounds { out.push(Round { marks: r.marks.clone() }) }
+    out
+}
+
+/// What was done to a picture, for the name of its file. Hiding something counts most.
+pub fn rounds_word(rounds: Vec<Round>) -> str {
+    let word = ""
+    for r in rounds { for m in r.marks {
+        if m.tool == .Blur || m.tool == .Cover { return "covered" }
+        if m.tool == .Crop { word = "cropped" } else if word == "" { word = "marked" }
+    } }
+    word
+}
+
+struct Area { x: u64, y: u64, w: u64, h: u64 }
+
+/// The whole pixels a mark touches, inside a picture of `w` by `h`. Rounded outwards: what is only half
+/// under a cover is covered too.
+priv fn area_of(m: Mark, k: f32, w: u64, h: u64) -> Area {
+    let x0 = low(std.num.min(m.a.x, m.b.x) * k, w)
+    let y0 = low(std.num.min(m.a.y, m.b.y) * k, h)
+    let x1 = high(std.num.max(m.a.x, m.b.x) * k, w)
+    let y1 = high(std.num.max(m.a.y, m.b.y) * k, h)
+    Area { x: x0, y: y0, w: if x1 > x0 { x1 - x0 } else { 0 }, h: if y1 > y0 { y1 - y0 } else { 0 } }
+}
+priv fn low(v: f32, most: u64) -> u64 { std.num.min<u64>(std.f32.max(0.0, v).to_u64(), most) }
+priv fn high(v: f32, most: u64) -> u64 { let n = low(v, most); if n.to_f32() < v { std.num.min<u64>(n + 1, most) } else { n } }
+
+@derive(Copy)
+struct Ink { r: f32, g: f32, b: f32 }
+priv const CRIMSON: Ink = Ink { r: 220.0, g: 31.0, b: 58.0 }
+priv const NIGHT: Ink = Ink { r: 10.0, g: 10.0, b: 10.0 }
+
+/// Puts `cover` parts of a colour over one pixel. At 1 nothing of the pixel is left, not even its see-through.
+priv fn lay(mut px: Vec<u8>, i: u64, ink: Ink, cover: f32) {
+    if cover <= 0.0 { return }
+    if cover >= 1.0 { px[i] = ink.r.to_u8(); px[i + 1] = ink.g.to_u8(); px[i + 2] = ink.b.to_u8(); px[i + 3] = 255; return }
+    let under = px[i + 3].to_f32() / 255.0 * (1.0 - cover)
+    let all = cover + under
+    px[i] = ((ink.r * cover + px[i].to_f32() * under) / all + 0.5).to_u8()
+    px[i + 1] = ((ink.g * cover + px[i + 1].to_f32() * under) / all + 0.5).to_u8()
+    px[i + 2] = ((ink.b * cover + px[i + 2].to_f32() * under) / all + 0.5).to_u8()
+    px[i + 3] = (all * 255.0 + 0.5).to_u8()
+}
+
+priv fn fill(mut p: image.Image, r: Area, ink: Ink) {
+    let w = p.w.to_u64()
+    for y in r.y..r.y + r.h { for x in r.x..r.x + r.w { lay(mut p.pixels, (y * w + x) * 4, ink, 1.0) } }
+}
+
+/// Black on a light picture, near-white on a dark one, so that a cover never looks like empty space.
+priv fn cover_ink(p: image.Image) -> Ink {
+    let sum: u64 = 0
+    let n: u64 = 0
+    for i in 0..32u64 { for j in 0..32u64 {
+        let o = ((j * 2 + 1) * p.h.to_u64() / 64 * p.w.to_u64() + (i * 2 + 1) * p.w.to_u64() / 64) * 4
+        sum += p.pixels[o].to_u64() + p.pixels[o + 1].to_u64() + p.pixels[o + 2].to_u64()
+        n += 1
+    } }
+    if sum > 300 * n { NIGHT } else { Ink { r: 230.0, g: 224.0, b: 220.0 } }
+}
+
+/// The usual colour in a place, and that of what stands out on it.
+priv fn two_inks(p: image.Image, r: Area) -> (Ink, Ink) {
+    let spots: Vec<u64> = []
+    for j in 0..24u64 { for i in 0..48u64 { spots.push(((r.y + (j * 2 + 1) * r.h / 48) * p.w.to_u64() + r.x + (i * 2 + 1) * r.w / 96) * 4) } }
+    let kinds: Vec<u64> = std.Vec.filled<u64>(4096, 0)
+    let top: u64 = 0
+    for o in spots { let k = kind(p, o); kinds[k] += 1; if kinds[k] > kinds[top] { top = k } }
+    let back: Vec<u64> = []
+    for o in spots { if kind(p, o) == top { back.push(o) } }
+    let paper = mean(p, back)
+    let off: Vec<u64> = []
+    for o in spots {
+        let far = std.f32.abs(p.pixels[o].to_f32() - paper.r) + std.f32.abs(p.pixels[o + 1].to_f32() - paper.g) + std.f32.abs(p.pixels[o + 2].to_f32() - paper.b)
+        if far > 120.0 { off.push(o) }
+    }
+    if off.len() > 0 { (paper, mean(p, off)) } else { (paper, Ink { r: shift(paper.r), g: shift(paper.g), b: shift(paper.b) }) }
+}
+priv fn shift(v: f32) -> f32 { if v > 128.0 { v - 90.0 } else { v + 90.0 } }
+priv fn kind(p: image.Image, o: u64) -> u64 { (p.pixels[o] >> 4).to_u64() << 8 | (p.pixels[o + 1] >> 4).to_u64() << 4 | (p.pixels[o + 2] >> 4).to_u64() }
+priv fn mean(p: image.Image, spots: Vec<u64>) -> Ink {
+    let r: u64 = 0
+    let g: u64 = 0
+    let b: u64 = 0
+    for o in spots { r += p.pixels[o].to_u64(); g += p.pixels[o + 1].to_u64(); b += p.pixels[o + 2].to_u64() }
+    let n = std.num.max<u64>(1, spots.len())
+    Ink { r: (r / n).to_f32(), g: (g / n).to_f32(), b: (b / n).to_f32() }
+}
+
+/// Numbers from 0 to 1 that look like chance, and are the same every time for one seed.
+struct Dice { n: u64 }
+priv fn Dice.roll(mut d: Dice) -> f32 { d.n = (d.n * 16807 + 11) % 2147483647; d.n.to_f32() / 2147483647.0 }
+
+/// Looks like blurred writing, but is made up: words of a random length, in two colours taken from the
+/// place. A real blur is worked out from what is under it, and for writing that can sometimes be turned
+/// round. `k` is the size of `p` against the whole picture, so that a small copy looks the same.
+priv fn smudge(mut p: image.Image, r: Area, k: f32, seed: u64) {
+    let (paper, ink) = two_inks(p, r)
+    fill(mut p, r, paper)
+    let w = r.w.to_f32() / k
+    let h = r.h.to_f32() / k
+    let lines = std.num.max<u64>(1, (h / 58.0 + 0.5).to_u64())
+    let cell = std.f32.max(5.0, std.f32.min(12.0, h / lines.to_f32() / 5.0))
+    let cols = std.num.max<u64>(2, (w / cell + 0.5).to_u64())
+    let rows = lines * 5
+    // How much ink there is at each point of a coarse grid. The space between the points is filled in smoothly.
+    let grid: Vec<f32> = std.Vec.filled<f32>(cols * rows, 0.0)
+    let dice = Dice { n: seed % 2147483646 + 1 }
+    for l in 0..lines {
+        let x: u64 = 0
+        while x < cols {
+            let end = std.num.min<u64>(cols, x + 2 + (dice.roll() * 7.0).to_u64())
+            while x < end {
+                let dark = 0.4 + dice.roll() * 0.5
+                grid[(l * 5 + 2) * cols + x] = dark
+                grid[(l * 5 + (if dice.roll() < 0.5 { 1 } else { 3 })) * cols + x] = dark * dice.roll() * 0.7
+                x += 1
+            }
+            x += 1
+        }
+    }
+    let across = p.w.to_u64()
+    for y in 0..r.h {
+        let (y0, y1, fy) = between_points(y, r.h, rows)
+        for x in 0..r.w {
+            let (x0, x1, fx) = between_points(x, r.w, cols)
+            let up = grid[y0 * cols + x0] * (1.0 - fx) + grid[y0 * cols + x1] * fx
+            let down = grid[y1 * cols + x0] * (1.0 - fx) + grid[y1 * cols + x1] * fx
+            lay(mut p.pixels, ((r.y + y) * across + r.x + x) * 4, ink, std.f32.min(0.95, up * (1.0 - fy) + down * fy))
+        }
+    }
+}
+
+/// The two points of a grid of `n` that pixel `i` of `all` lies between, and how far it is to the second.
+priv fn between_points(i: u64, all: u64, n: u64) -> (u64, u64, f32) {
+    let at = std.f32.max(0.0, (i.to_f32() + 0.5) * n.to_f32() / all.to_f32() - 0.5)
+    let a = std.num.min<u64>(at.to_u64(), n - 1)
+    let f = std.f32.min(1.0, at - a.to_f32())
+    (a, std.num.min<u64>(a + 1, n - 1), f * f * (3.0 - 2.0 * f))
+}
+
+/// How thick lines are: the same share of any picture as on one of 1600 pixels, within reason.
+pub fn thickness(w: u64, h: u64) -> f32 { std.f32.max(0.5, std.f32.min(4.0, std.num.max<u64>(w, h).to_f32() / 1600.0)) }
+
+/// A crimson arrow with a dark edge. Its point is where the pointer was let go. `t` is `thickness`, in pixels of `p`.
+priv fn arrow(mut p: image.Image, a: At, b: At, t: f32) {
+    let len = gap(a, b)
+    if len < 1.0 { return }
+    let head = std.f32.min(44.0 * t, len * 0.6)
+    let edge = 3.0 * t
+    let dx = (b.x - a.x) / len
+    let dy = (b.y - a.y) / len
+    let pad = head + edge + 2.0
+    let w = p.w.to_u64()
+    let r = area_of(Mark { tool: .Crop, a: At { x: std.num.min(a.x, b.x) - pad, y: std.num.min(a.y, b.y) - pad }, b: At { x: std.num.max(a.x, b.x) + pad, y: std.num.max(a.y, b.y) + pad } }, 1.0, w, p.h.to_u64())
+    for y in r.y..r.y + r.h { for x in r.x..r.x + r.w {
+        // Along the arrow from its point backwards, and sideways.
+        let px = x.to_f32() + 0.5 - b.x
+        let py = y.to_f32() + 0.5 - b.y
+        let back = 0.0 - (px * dx + py * dy)
+        let side = std.f32.abs(px * dy - py * dx)
+        // The head: a triangle with its corners at (0, 0), (head, 0.55 head).
+        let slant = (side - back * 0.55) / 1.1413
+        let far = std.f32.max(slant, back - head)
+        // The shaft gets thinner towards its end.
+        let along = std.f32.max(head * 0.85, std.f32.min(len, back))
+        let thick = (2.5 + 3.5 * (len - along) / std.f32.max(1.0, len - head * 0.85)) * t
+        let shaft = std.f32.sqrt((back - along) * (back - along) + side * side) - thick
+        let d = std.f32.min(far, shaft)
+        if d > edge + 1.0 { continue }
+        let i = (y * w + x) * 4
+        lay(mut p.pixels, i, NIGHT, std.f32.min(1.0, edge + 0.5 - d))
+        lay(mut p.pixels, i, CRIMSON, std.f32.min(1.0, 0.5 - d))
+    } }
+}
+
+/// Draws the marks of one round into a picture that is `k` times the size they were made on. A crop is
+/// left for `cut`.
+pub fn draw_marks(mut p: image.Image, marks: Vec<Mark>, k: f32) {
+    if p.w == 0 || p.h == 0 { return }
+    let ink = cover_ink(p)
+    let w = p.w.to_u64()
+    let h = p.h.to_u64()
+    let t = thickness((w.to_f32() / k).to_u64(), (h.to_f32() / k).to_u64()) * k
+    for m in marks {
+        let r = area_of(m, k, w, h)
+        match m.tool {
+            .Cover => fill(mut p, r, ink)
+            .Blur => if r.w > 0 && r.h > 0 { smudge(mut p, r, k, m.seed) }
+            .Arrow => arrow(mut p, At { x: m.a.x * k, y: m.a.y * k }, At { x: m.b.x * k, y: m.b.y * k }, t)
+            .Crop => ()
+        }
+    }
+}
+
+/// The part of the picture a round leaves over, if it cut anything away.
+pub fn crop_of(marks: Vec<Mark>) -> Option<Mark> {
+    for m in marks { if m.tool == .Crop { return .Some(m) } }
+    .None
+}
+
+/// Puts rounds of marks into a whole picture, for good.
+pub fn mark_up(move p: image.Image, rounds: Vec<Round>) -> image.Image fails { image.Error } {
+    for r in rounds {
+        draw_marks(mut p, r.marks, 1.0)
+        if crop_of(r.marks) is .Some(m) {
+            let c = area_of(m, 1.0, p.w.to_u64(), p.h.to_u64())
+            if c.w > 0 && c.h > 0 { p = image.crop(p, image.Rect { x: c.x.to_u32(), y: c.y.to_u32(), w: c.w.to_u32(), h: c.h.to_u32() })? }
+        }
+    }
+    p
+}
+
+/// Shows where a crop will cut: what goes is darkened, with a line round what stays. Only for the screen.
+pub fn dim_crop(mut p: image.Image, m: Mark, k: f32, line: f32) {
+    let w = p.w.to_u64()
+    let c = area_of(m, k, w, p.h.to_u64())
+    for y in 0..p.h.to_u64() { for x in 0..w {
+        let i = (y * w + x) * 4
+        let out = x < c.x || y < c.y || x >= c.x + c.w || y >= c.y + c.h
+        if out { lay(mut p.pixels, i, NIGHT, 0.72); continue }
+        let near = std.num.min<u64>(std.num.min<u64>(x - c.x, c.x + c.w - 1 - x), std.num.min<u64>(y - c.y, c.y + c.h - 1 - y))
+        if near.to_f32() < line { lay(mut p.pixels, i, CRIMSON, 1.0) }
+    } }
+}
+
+/// The mark a click is on, the newest first. `near` is how far off still counts. A crop is picked by
+/// clicking what it cuts away.
+pub fn mark_at(marks: Vec<Mark>, p: At, near: f32) -> Option<u64> {
+    for j in 0..marks.len() {
+        let i = marks.len() - 1 - j
+        let m = marks[i]
+        let inside = p.x > std.num.min(m.a.x, m.b.x) - near && p.x < std.num.max(m.a.x, m.b.x) + near && p.y > std.num.min(m.a.y, m.b.y) - near && p.y < std.num.max(m.a.y, m.b.y) + near
+        if m.tool == .Crop { if !inside { return .Some(i) } }
+        else if m.tool == .Arrow {
+            let l = std.f32.max(1.0, gap(m.a, m.b) * gap(m.a, m.b))
+            let u = std.f32.max(0.0, std.f32.min(1.0, ((p.x - m.a.x) * (m.b.x - m.a.x) + (p.y - m.a.y) * (m.b.y - m.a.y)) / l))
+            if gap(p, At { x: m.a.x + (m.b.x - m.a.x) * u, y: m.a.y + (m.b.y - m.a.y) * u }) < near * 2.0 { return .Some(i) }
+        }
+        else if inside { return .Some(i) }
+    }
+    .None
+}

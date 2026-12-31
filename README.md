@@ -6,12 +6,10 @@ format you chose.
 
 **Website: [macrophage.app](https://macrophage.app)**
 
-[![Listed on blood.so](https://blood.so/badges/matholamew--macrophage.svg)](https://blood.so/project/matholamew--macrophage/?utm_source=github&utm_medium=badge)
-
 **Written in [Blood](https://github.com/anomalyco/blood)** ([blood-lang.org](https://blood-lang.org)), version 0.0.28, with one
 file per system, in Objective-C or C, for the parts Blood does not cover.
 
-Designed and directed by [matholamew](https://github.com/matholamew). Build assisted by AI.
+[![Listed on blood.so](https://blood.so/badges/matholamew--macrophage.svg)](https://blood.so/project/matholamew--macrophage/?utm_source=github&utm_medium=badge)
 
 **It stays out of the way.** With nothing to do it is hidden, runs no clock and draws nothing. It comes out when:
 
@@ -166,3 +164,5 @@ Colour reduction is adapted from Transfuse (MIT), see `THIRD_PARTY.txt`.
 ## License
 
 MIT, see `LICENSE`. The parts made by others keep their own licenses, listed in `THIRD_PARTY.txt`.
+
+Designed and directed by [matholamew](https://github.com/matholamew). Build assisted by AI.

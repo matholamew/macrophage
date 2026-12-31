@@ -38,7 +38,8 @@ it could not be made smaller and only that was taken out. Which way up it goes a
 changed.
 
 **It opens HEIC**, the photos of an iPhone, and turns them into JPG, WebP or PNG. HEIC is already very small, so a photo at
-its full size can come out larger than it was, above all as WebP or PNG. JPG is the best choice for photos.
+its full size can come out larger than it was, above all as WebP or PNG. When it is half as big again or more, the card says so and lets you keep it or make a JPG. If
+you do nothing, it is kept.
 
 - A Mac can always read them, and so can Ubuntu's desktop. If yours says it can't: `sudo apt install libheif-plugin-libde265`.
 - Windows needs two parts from the Microsoft Store: "HEIF Image Extensions", which is free, and "HEVC Video Extensions",

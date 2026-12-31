@@ -166,3 +166,7 @@ test "HEIC opens upright, with its colours, and becomes any other kind" {
     }
 }
 priv fn near(a: u8, b: i64) -> bool { let d = a.to_i64() - b; d < 26 && d > -26 }
+
+test "only a HEIC that grows by half or more is worth a warning" {
+    assert much_bigger(792, 3400) && much_bigger(100, 150) && !much_bigger(792, 938) && !much_bigger(100, 149) && !much_bigger(900, 400)
+}

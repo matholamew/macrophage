@@ -109,7 +109,7 @@ priv fn result_card(a: App, mut v: ui.View<Msg>) {
         v.rect("paper", ui.Box { w: .Fixed { pt: c.w }, h: .Fixed { pt: c.h }, style: v.style(ui.Style { bg: .Some(rgb(PAPER)), border: .Some(rgb(EDGE)), border_w: 1.0, radius: 3.0, shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: 0.45 }) })
     }
     if a.near <= 0.6 { return }
-    v.col("note", spot(c.grid.x, c.grid.y - 20.0)) { mut v => words(mut v, "t", a.sizes(), c.wide, 12.0, TYPE, GREY) }
+    v.col("note", spot(c.grid.x, c.grid.y - 20.0)) { mut v => words(mut v, "t", a.sizes(), c.wide, 12.0, if a.buttons == .Grown { TYPE_BOLD } else { TYPE }, if a.buttons == .Grown { WHITE } else { GREY }) }
     let words = a.button_words()
     let each = c.wide / c.cols.to_f32()
     for i in 0..words.len() {

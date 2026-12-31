@@ -96,9 +96,10 @@ struct Job {
     /// That one and the original were thrown away on purpose.
     binned: bool = false
 }
-/// The buttons beside a finished picture. They show while the pointer is on it.
+/// The buttons beside a finished picture. They show while the pointer is on it. `Grown` shows by itself: a
+/// HEIC came out a good deal bigger, and someone may want to do something about it.
 @derive(Copy, Eq)
-pub enum Buttons { Away, First, Copied, Recipes }
+pub enum Buttons { Away, First, Copied, Recipes, Grown }
 
 /// A picture being marked up. `base` is a small copy of it, `k` times as large as the real one.
 pub struct Marking {
@@ -113,7 +114,7 @@ pub struct Marking {
     stale: bool = true
 }
 
-struct Done { path: str, was: u64, now: u64, why: str, w: u64 = 0, h: u64 = 0 }
+struct Done { path: str, was: u64, now: u64, why: str, w: u64 = 0, h: u64 = 0, grown: bool = false }
 
 struct App {
     /// Settings live in `dir`, results in `results`.
@@ -132,6 +133,8 @@ struct App {
     mark: Option<Marking> = .None
     buttons: Buttons = Buttons.Away
     hover: u64 = 0
+    /// There is something to choose about the picture on show, see `Buttons.Grown`.
+    warn: bool = false
     /// How far the finished picture is out of the drop, and how far it has grown under the pointer.
     hang: f32 = 0.0
     near: f32 = 0.0
@@ -265,13 +268,18 @@ fn say(text: str, code: u8) -> u8 needs { std.sys.Stdio } {
     code
 }
 
+/// Half as big again, or more. HEIC is so small that a little bigger is nothing to speak of.
+pub fn much_bigger(was: u64, now: u64) -> bool { now * 2 >= was * 3 }
+
 /// Reads the file, converts it, and writes the result under a name that is not taken. The original is only read.
 fn convert(j: Job) -> Done needs { std.sys.Fs, Codec } {
     try {
         // Undoing the first marks brings back what was there before them.
         if j.rounds.len() == 0 { if j.first is .Some(f) { if std.sys.Fs.exists(f.path)? { return f.clone() } } }
         let raw = std.sys.Fs.read(j.path)?
-        let meal = digest_photo(raw.view_of(), open_photo(raw.view_of())?, j.recipe, j.rounds)?
+        let photo = open_photo(raw.view_of())?
+        let heic = photo.heic
+        let meal = digest_photo(raw.view_of(), move photo, j.recipe, j.rounds)?
         std.sys.Fs.make_dir_all(j.into)?
         let word = rounds_word(j.rounds)
         let name = if j.first is .Some(_) && word != "" { "${j.name} $word" } else { j.name.clone() }
@@ -279,7 +287,7 @@ fn convert(j: Job) -> Done needs { std.sys.Fs, Codec } {
         let n: u64 = 1
         while out != j.old && std.sys.Fs.exists(out)? { out = "${j.into}/$name ${if n == 1 { "small" } else { "small $n" }}.${meal.ext}"; n += 1 }
         std.sys.Fs.write(out, meal.bytes)?
-        Done { path: out, was: raw.len(), now: meal.bytes.len(), why: "", w: meal.w, h: meal.h }
+        Done { path: out, was: raw.len(), now: meal.bytes.len(), why: "", w: meal.w, h: meal.h, grown: heic && much_bigger(raw.len(), meal.bytes.len()) }
     } catch {
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Done { path: "", was: 0, now: 0, why: "can't read that kind of file" }
         NoReader.File => Done { path: "", was: 0, now: 0, why: no_reader(.File) }
@@ -574,7 +582,7 @@ fn App.event(mut a: App, e: str) needs { std.sys.Fs, std.sys.Clock, Cell } {
     }
     else if w[0] == "options" { a.options = !a.options }
     else if w[0] == "gone" { a.note = "that file is gone"; a.stay.show(4.0) }
-    else if w[0] == "taken" { a.stay.left = 1.5; a.taken = true }
+    else if w[0] == "taken" { a.stay.left = 1.5; a.taken = true; a.warn = false }
     else if w[0] == "drop" && w.len() == 4 {
         a.body.scent = .None
         let k = if a.eating is .None { pick(spot, a.body.home, a.book.list.len(), a.book.cur) } else { a.book.cur }
@@ -636,15 +644,18 @@ priv fn soft(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
 pub fn App.shown_card(a: App) -> Card {
     let (w, h) = if a.result is .Some(d) { (d.w.to_f32(), d.h.to_f32()) } else { (1.0f32, 1.0f32) }
     // Recipe names are long: two to a row. What throws away the original has a row of its own.
-    let cols: u64 = if a.buttons == .Recipes { 2 } else { 5 }
+    let cols: u64 = if a.buttons == .Recipes || a.buttons == .Grown { 2 } else { 5 }
     let n = a.button_words().len()
     card(a.body.home, w, h, soft(a.hang), soft(a.near), cols, std.num.max<u64>(1, (n + cols - 1) / cols))
 }
 
 /// The size of the finished picture's file, before and after.
-pub fn App.sizes(a: App) -> str { if a.result is .Some(d) { "${size_text(d.now)}, was ${size_text(d.was)}".lower() } else { "" } }
+pub fn App.sizes(a: App) -> str {
+    let .Some(d) = a.result else { return "" }
+    (if a.buttons == .Grown { "bigger than before: ${size_text(d.was)}, now ${size_text(d.now)}" } else { "${size_text(d.now)}, was ${size_text(d.was)}" }).lower()
+}
 
-fn App.forget(mut a: App) { a.result = .None; a.outcome = .None; a.last = .None; a.buttons = .Away }
+fn App.forget(mut a: App) { a.result = .None; a.outcome = .None; a.last = .None; a.buttons = .Away; a.warn = false }
 
 /// Stops for an hour, or carries on. What was put in the folder meanwhile stays uneaten.
 fn App.pause(mut a: App) needs { std.sys.Clock, Cell } {
@@ -655,10 +666,14 @@ fn App.pause(mut a: App) needs { std.sys.Clock, Cell } {
     }
 }
 
+/// Whether the picture on show is not a JPG yet.
+fn App.jpg_helps(a: App) -> bool { if a.result is .Some(d) { !d.path.ends_with(".jpg") } else { false } }
+
 /// What the buttons beside a finished picture say.
 pub fn App.button_words(a: App) -> Vec<str> {
     if a.buttons == .Away { return [] }
     if a.buttons == .Recipes { let out: Vec<str> = []; for r in a.book.list { out.push(r.label().lower()) }; return out }
+    if a.buttons == .Grown { return ["keep it", if a.jpg_helps() { "make a jpg" } else { "undo" }] }
     let out: Vec<str> = [if a.buttons == .Copied { "copied" } else { "copy" }, "mark up", "show file", "redo", "undo"]
     // With the first result replaced and the original in the Trash already, there is nothing left to throw away.
     if a.last is .Some(j) { if j.rounds.len() > 0 && (j.binned || !(j.first is .None && j.shot && a.prefs.trash)) { out.push(if j.binned { "trashed" } else if rounds_word(j.rounds) == "covered" { "trash uncovered" } else { "trash the others" }) } }
@@ -676,6 +691,15 @@ fn App.press(mut a: App) needs { Cell } {
         let j = if a.last is .Some(j) { j.again(a.book.list[k], exit_from(a.body.home)) } else { return }
         j.task = .Eat
         if marked { if !a.fetch_original(j) { return }; j.old = path.clone() } else { j.first = .None; if !a.undo(path) { return } }
+        a.queue.push(move j)
+        a.stay.show(2.0)
+    } else if a.buttons == .Grown {
+        if k == 0 { a.warn = false; a.buttons = .First; return }
+        if !a.jpg_helps() { if a.undo(path) { a.stay.left = 1.5 }; return }
+        let j = if a.last is .Some(j) { j.again(j.recipe, exit_from(a.body.home)) } else { return }
+        j.recipe.form = .Jpg
+        j.first = .None
+        if !a.undo(path) { return }
         a.queue.push(move j)
         a.stay.show(2.0)
     } else if k == 0 { if Cell.copy(bytes.view_of()) == 0 { a.buttons = .Copied } }
@@ -914,7 +938,7 @@ fn App.next_meal(mut a: App) needs { Cell } {
 fn App.finish(mut a: App, move d: Done) needs { Cell } {
     if a.side is .Some(_) && a.side_sent { a.finish_side(move d); return }
     a.outcome = .Some(d.why == "")
-    if d.why == "" { if a.eating is .Some(j) { a.settle_result(move d, j.again(j.recipe, j.spot), false) } }
+    if d.why == "" { if a.eating is .Some(j) { a.warn = d.grown; a.settle_result(move d, j.again(j.recipe, j.spot), false) } }
     else { a.note = d.why.clone(); a.result = .Some(move d) }
 }
 
@@ -923,7 +947,7 @@ fn App.live(mut a: App, dt: f32) needs { Cell } {
     // With more pictures waiting, the cell eats faster.
     if a.body.live(if a.queue.len() > 0 { dt * 2.5 } else { dt }, a.outcome) {
         a.eating = .None
-        a.stay.show(if a.taken { 1.5 } else if a.outcome is .Some(true) { std.num.max(a.prefs.linger, 2).to_f32() } else { 5.0 })
+        a.stay.show(if a.taken { 1.5 } else if a.outcome is .Some(true) { std.num.max(a.prefs.linger, if a.warn { 15 } else { 2 }).to_f32() } else { 5.0 })
     }
     let coming = a.outcome is .Some(true) && a.body.budding()
     if coming && !a.offered {
@@ -949,7 +973,8 @@ fn App.live(mut a: App, dt: f32) needs { Cell } {
         [food.x, food.y, half, s.dissolve, a.clock, pic, s.cell.x, s.cell.y, BIG, a.stay.fade, c.grid.x, c.grid.y, c.wide, grid, c.cols.to_f32(), c.rows.to_f32(), hold.x, hold.y, wide, high],
     )
     a.hover = (hands >> 2).to_u64()
-    if !resting || hands & 1 == 0 { a.buttons = .Away } else if a.buttons == .Away { a.buttons = .First }
+    if resting && a.warn { a.buttons = .Grown }
+    else if !resting || hands & 1 == 0 { a.buttons = .Away } else if a.buttons == .Away { a.buttons = .First }
     if hands & 2 == 0 { a.dragging = false; a.body.scent = .None }
     let keep = resting && a.prefs.linger == 0 && !a.taken
     a.stay.live(dt, a.eating is .Some(_) || a.side is .Some(_) || a.dragging || keep || hands & 1 == 1)

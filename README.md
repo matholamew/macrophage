@@ -23,6 +23,11 @@ Drag the finished picture out as soon as it leaves the cell. It hangs there for 
 Point at it and it grows, with its size before and after and five words: copy, mark up, show file, redo (with another
 blood type) and undo. A click on it puts it away. The file stays in `~/Pictures/Macrophage`.
 
+**Several at once.** Drop two or more pictures together and they go in as one stack. The newest three then hang side by
+side, and a spot such as "+5" stands for the rest: click it to open their folder. Point at one of the three for its own size and
+words. All of them are on the clipboard together, as files. If one can't be read, the others still come out and a line
+names it.
+
 **Mark up** hides what others should not see, before you paste it. Drag over it to blur or cover it, draw an arrow, or
 crop. Click a mark to take it away. "copy" (or Enter) saves the marked picture beside the first one, with "covered",
 "cropped" or "marked" in its name, and copies it. "cancel" (or Escape) changes nothing.

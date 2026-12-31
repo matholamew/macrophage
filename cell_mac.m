@@ -378,7 +378,7 @@ static int32_t copy_files(NSArray<NSString *> *paths) {
 
 int32_t mg_copy(const uint8_t *p, size_t n) {
     @autoreleasepool {
-        NSArray<NSString *> *several = [str(p, n) componentsSeparatedByString:@"\0"];
+        NSArray<NSString *> *several = [str(p, n) componentsSeparatedByString:[NSString stringWithFormat:@"%C", (unichar)0]];
         if (several.count > 1) return copy_files(several);
         NSString *path = str(p, n), *end = path.pathExtension.lowercaseString;
         NSData *bytes = [NSData dataWithContentsOfFile:path];
@@ -566,7 +566,7 @@ void mg_front(uint64_t host) {
     }
 }
 
-void mg_row(const uint8_t *p, size_t n) { @autoreleasepool { g_row = n ? [str(p, n) componentsSeparatedByString:@"\0"] : nil; } }
+void mg_row(const uint8_t *p, size_t n) { @autoreleasepool { g_row = n ? [str(p, n) componentsSeparatedByString:[NSString stringWithFormat:@"%C", (unichar)0]] : nil; } }
 void mg_result(const uint8_t *p, size_t n) { @autoreleasepool { g_result = n ? str(p, n) : nil; } }
 
 int64_t mg_poll(uint8_t *out, size_t cap) {

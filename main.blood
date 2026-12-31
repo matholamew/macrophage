@@ -739,7 +739,7 @@ fn App.took(mut a: App, path: str) {
     if !a.several() { a.stay.left = 1.5; a.taken = true; a.warn = false; return }
     a.stay.show(std.num.max(a.prefs.linger, 2).to_f32())
     if a.prefs.linger != 0 { return }
-    for i in 0..a.row.len() { if a.row[i].done.path == path { a.keep(); a.focus(i); let _ = a.leave_row(); return } }
+    for i in 0..a.row.len() { if a.row[i].done.path.replace("\\", "/") == path.replace("\\", "/") { a.keep(); a.focus(i); let _ = a.leave_row(); return } }
 }
 
 /// Stops for an hour, or carries on. What was put in the folder meanwhile stays uneaten.

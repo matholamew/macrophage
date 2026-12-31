@@ -130,6 +130,8 @@ fn App.hung_up(mut a: App, move p: Print) {
     a.fetching = ""
     for i in 0..a.row.len() {
         if a.row[i].done.path != p.path { continue }
+        // The file is gone already. Its place stays empty, and nobody asks again.
+        if p.img.w == 0 { a.row[i].tile = .Some(image.Image { w: 1, h: 1, pixels: [38, 38, 38, 255] }); return }
         a.row[i].tile = .Some(tile_of(p.img))
         a.row[i].big = .Some(move p.img)
         return

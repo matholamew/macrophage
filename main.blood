@@ -501,7 +501,7 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
         a.hunting()
         while prints.try_recv() is .Ok(p) {
             if p.slot == 4 { a.open_mark(move p) }
-            else if p.slot == 5 { if p.img.w > 0 { a.hung_up(move p) } else { a.fetching = "" } }
+            else if p.slot == 5 { a.hung_up(move p) }
             else if p.slot == 6 { a.fetched(p) }
             else if p.slot == 3 { Cell.stock(p.img.w, p.img.h, p.img.pixels.view_of(), p.png.view_of()); a.stocked = p.path.clone() }
             else { Cell.pixels(p.slot, p.img.w, p.img.h, p.img.pixels.view_of()); if p.slot == 2 { a.lit = p.path.clone() } }

@@ -89,6 +89,7 @@ static float g_scale = 1;
 static int32_t g_corner;
 static bool g_replace = true, g_mapped, g_inside, g_over, g_moved;
 static int g_raise;
+static int g_waited;                   // frames spent waiting for Blood's window, to be shown after it
 static Box g_cell_box, g_result_box, g_button_box, g_card_box;
 static float g_mx, g_my;               // the pointer in the window, in points
 static char *g_result;
@@ -137,6 +138,13 @@ static xcb_window_t find_labels(void) {
 // also block what is under the empty parts.
 static void deafen_labels(void) {
     if (g_labels) xcb_shape_rectangles(g_x, XCB_SHAPE_SO_SET, XCB_SHAPE_SK_INPUT, XCB_CLIP_ORDERING_UNSORTED, g_labels, 0, 0, 0, NULL);
+}
+
+static bool labels_shown(void) {
+    xcb_get_window_attributes_reply_t *a = g_labels ? xcb_get_window_attributes_reply(g_x, xcb_get_window_attributes(g_x, g_labels), NULL) : NULL;
+    bool yes = a && a->map_state == XCB_MAP_STATE_VIEWABLE;
+    free(a);
+    return yes;
 }
 
 // The part of the screen under the pointer that the desktop leaves free.
@@ -432,8 +440,12 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
         if (o != had) xcb_change_property(g_x, XCB_PROP_MODE_REPLACE, g_labels, g_atom[A_OPACITY], XCB_ATOM_CARDINAL, 32, 1, &o);
         had = o;
     }
-    if (!g_mapped) { xcb_map_window(g_x, g_win); g_mapped = true; g_raise = 12; }
-    // Blood shows its window about now too, and the cell belongs in front of it.
+    // Blood shows its window about now too, and the cell belongs in front of it: the black card is in
+    // that one, the picture in ours. Raising is not enough on Ubuntu's own desktop (GNOME Shell 50),
+    // which draws windows of this kind in the order they were shown. So ours goes second.
+    bool ready = labels_shown();
+    if (g_mapped && !ready && g_raise > 0 && g_waited < 60) { xcb_unmap_window(g_x, g_win); g_mapped = false; }
+    if (!g_mapped && (ready || ++g_waited >= 60)) { xcb_map_window(g_x, g_win); g_mapped = true; g_raise = 12; }
     if (g_raise > 0) { g_raise--; uint32_t v = XCB_STACK_MODE_ABOVE; xcb_configure_window(g_x, g_win, XCB_CONFIG_WINDOW_STACK_MODE, &v); deafen_labels(); }
     xcb_flush(g_x);
     // Waiting for the answers above may have put events in the queue with nothing to announce them.
@@ -446,6 +458,7 @@ int32_t mg_pose(const uint8_t *frame, size_t fn, const uint8_t *params, size_t p
 
 void mg_front(uint64_t host) { (void)host; }
 void mg_hide(void) {
+    g_waited = 0;
     if (!g_mapped) return;
     xcb_unmap_window(g_x, g_win);
     xcb_flush(g_x);

@@ -1,0 +1,12 @@
+name: try
+on: { push: { branches: [claude/project-thread-5qj7ow] } }
+jobs:
+  finder:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/try/finder.sh own
+      - run: tests/try/finder.sh adhoc
+        if: always()

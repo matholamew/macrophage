@@ -209,6 +209,23 @@ static NSArray<NSURL *> *files_on(NSPasteboard *b) {
 
 static MGTouch *g_touch;
 
+// "Shrink with macrophage" in Finder's menu. What is offered is in mac/Info.plist, under NSServices. macOS
+// starts the app first when it is not running.
+@interface MGService : NSObject
+@end
+@implementation MGService
+- (void)shrink:(NSPasteboard *)b userData:(NSString *)u error:(NSString **)e {
+    NSArray<NSURL *> *files = files_on(b);
+    for (NSURL *f in files) post([@"feed " stringByAppendingString:f.path]);
+    if (files.count) post(@"fed");
+}
+@end
+// Finder shows what is offered by itself, and the person decides in System Settings. This only makes macOS
+// look again, for an app that has just been put there or updated itself.
+int32_t mg_offer(int32_t on) { (void)on; NSUpdateDynamicServices(); return 2; }
+// Opening the app again never starts a second one here.
+int32_t mg_hand(const uint8_t *p, size_t n) { (void)p; (void)n; return 0; }
+
 // The menu bar icon. Blood sends the lines of the menu; a click goes back as "menu ID".
 @interface MGMenu : NSObject
 @end
@@ -469,6 +486,8 @@ int32_t mg_attach(uint64_t host, const uint8_t *msl, size_t n) {
         [g_touch registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         [win.contentView addSubview:g_touch];
         blood_mac_set_post_pass(host, draw, NULL);
+        static MGService *service;
+        NSApp.servicesProvider = service = [MGService new];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         EventTypeSpec kind = { kEventClassKeyboard, kEventHotKeyPressed };
         static EventHotKeyRef key;

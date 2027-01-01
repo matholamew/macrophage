@@ -20,6 +20,10 @@ cp -L "${WGPU_LIB:-/usr/local/lib/libwgpu_native.so}" "$app/lib/libwgpu_native.s
 patchelf --set-rpath '$ORIGIN/lib' "$app/macrophage"
 cp -R fonts "$app/"
 ln -s ../lib/macrophage/macrophage "$root/usr/bin/macrophage"
+# The line in the menu of Ubuntu's Files. That program loads it, so it is a library of its own.
+files="$root/usr/lib/x86_64-linux-gnu/nautilus/extensions-4"
+mkdir -p "$files"
+"$BLOOD_CC" -std=c23 -O2 -Wall -Wextra -Werror -shared -fPIC linux/files_menu.c -o "$files/libnautilus-macrophage.so" $(pkg-config --cflags --libs libnautilus-extension-4)
 cp linux/macrophage.desktop "$root/usr/share/applications/"
 cp fonts/cell.png "$root/usr/share/icons/hicolor/512x512/apps/macrophage.png"
 # The licenses of what is built in ask to be handed on with it.

@@ -456,24 +456,29 @@ static HRESULT STDMETHODCALLTYPE in_over(IDropTarget *t, DWORD k, POINTL p, DWOR
 }
 static HRESULT STDMETHODCALLTYPE in_enter(IDropTarget *t, IDataObject *d, DWORD k, POINTL p, DWORD *effect) { g_takes = has_files(d); if (g_takes) set_over(true); return in_over(t, k, p, effect); }
 static HRESULT STDMETHODCALLTYPE in_leave(IDropTarget *t) { (void)t; if (g_takes) { set_over(false); post("out"); } return S_OK; }
-static HRESULT STDMETHODCALLTYPE in_drop(IDropTarget *t, IDataObject *d, DWORD k, POINTL p, DWORD *effect) {
-    (void)t; (void)k;
+// Says "drop X Y FILE" for each of the files, or the word given and the file. Gives how many there are.
+static UINT files_from(IDataObject *d, const char *word, POINTL p) {
     FORMATETC f = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
     STGMEDIUM m = { 0 };
     UINT n = 0;
-    if (g_takes && SUCCEEDED(IDataObject_GetData(d, &f, &m))) {
+    if (SUCCEEDED(IDataObject_GetData(d, &f, &m))) {
         HDROP h = m.hGlobal;
         n = DragQueryFileW(h, 0xffffffff, NULL, 0);
         for (UINT i = 0; i < n; i++) {
             UINT len = DragQueryFileW(h, i, NULL, 0) + 1;
             wchar_t *w = calloc(len, sizeof *w);
             DragQueryFileW(h, i, w, len);
-            say_at("drop", p, w);
+            if (word) post_own(narrow(w, word)); else say_at("drop", p, w);
             free(w);
         }
-        if (n) post("all");
         ReleaseStgMedium(&m);
     }
+    return n;
+}
+static HRESULT STDMETHODCALLTYPE in_drop(IDropTarget *t, IDataObject *d, DWORD k, POINTL p, DWORD *effect) {
+    (void)t; (void)k;
+    UINT n = g_takes ? files_from(d, NULL, p) : 0;
+    if (n) post("all");
     // Never "moved": the program the file came from would then delete it.
     *effect = n ? DROPEFFECT_COPY : DROPEFFECT_NONE;
     set_over(false);
@@ -482,6 +487,70 @@ static HRESULT STDMETHODCALLTYPE in_drop(IDropTarget *t, IDataObject *d, DWORD k
 }
 static IDropTargetVtbl g_in_table = { in_query, in_ref, in_ref, in_enter, in_over, in_leave, in_drop };
 static IDropTarget g_in = { &g_in_table };
+
+// ---- "Shrink with macrophage" in Explorer's menu ----
+
+// Explorer hands all the chosen files to this program at once, as if they were dropped on it. Windows starts
+// it first when it is not running.
+static HRESULT STDMETHODCALLTYPE ask_enter(IDropTarget *t, IDataObject *d, DWORD k, POINTL p, DWORD *effect) { (void)t; (void)d; (void)k; (void)p; *effect = DROPEFFECT_COPY; return S_OK; }
+static HRESULT STDMETHODCALLTYPE ask_over(IDropTarget *t, DWORD k, POINTL p, DWORD *effect) { (void)t; (void)k; (void)p; *effect = DROPEFFECT_COPY; return S_OK; }
+static HRESULT STDMETHODCALLTYPE ask_leave(IDropTarget *t) { (void)t; return S_OK; }
+static HRESULT STDMETHODCALLTYPE ask_drop(IDropTarget *t, IDataObject *d, DWORD k, POINTL p, DWORD *effect) {
+    (void)t; (void)k; (void)p;
+    *effect = files_from(d, "feed ", p) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+    if (*effect) post("fed");
+    return S_OK;
+}
+static IDropTargetVtbl g_ask_table = { in_query, in_ref, in_ref, ask_enter, ask_over, ask_leave, ask_drop };
+static IDropTarget g_ask = { &g_ask_table };
+static HRESULT STDMETHODCALLTYPE make_query(IClassFactory *f, REFIID id, void **out) { if (IsEqualIID(id, &IID_IUnknown) || IsEqualIID(id, &IID_IClassFactory)) { *out = f; return S_OK; } *out = NULL; return E_NOINTERFACE; }
+static ULONG STDMETHODCALLTYPE make_ref(IClassFactory *f) { (void)f; return 1; }
+static HRESULT STDMETHODCALLTYPE make_one(IClassFactory *f, IUnknown *outer, REFIID id, void **out) { (void)f; *out = NULL; return outer ? CLASS_E_NOAGGREGATION : in_query(&g_ask, id, out); }
+static HRESULT STDMETHODCALLTYPE make_lock(IClassFactory *f, BOOL on) { (void)f; (void)on; return S_OK; }
+static IClassFactoryVtbl g_make_table = { make_query, make_ref, make_ref, make_one, make_lock };
+static IClassFactory g_make = { &g_make_table };
+static const GUID kAsk = { 0x6c1f9a52, 0x3b0e, 0x4d5c, { 0x9e, 0x47, 0x1d, 0x52, 0xb8, 0x0a, 0x7e, 0x33 } };
+#define ASK L"{6C1F9A52-3B0E-4D5C-9E47-1D52B80A7E33}"
+
+static bool write_key(const wchar_t *key, const wchar_t *name, const wchar_t *value) {
+    wchar_t had[4200];
+    DWORD n = sizeof had;
+    if (!RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, NULL, had, &n) && !wcscmp(had, value)) return false;
+    return !RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ, value, (DWORD)((wcslen(value) + 1) * sizeof(wchar_t)));
+}
+
+// Written for this person only, so it needs no administrator. Every start writes it again, because the folder
+// with the program may have been moved.
+int32_t mg_offer(int32_t on) {
+    static const wchar_t *const kinds[] = { L"png", L"jpg", L"jpeg", L"webp", L"gif", L"bmp", L"tif", L"tiff", L"tga", L"qoi", L"heic", L"heif" };
+    const wchar_t *const program = L"Software\\Classes\\CLSID\\" ASK;
+    wchar_t exe[4096] = { 0 }, line[4200], key[200], build[16] = L"";
+    bool news = false;
+    GetModuleFileNameW(NULL, exe, 4000);
+    _snwprintf(line, 4200, L"\"%ls\"", exe);
+    if (on) {
+        news |= write_key(program, NULL, L"macrophage");
+        news |= write_key(L"Software\\Classes\\CLSID\\" ASK L"\\LocalServer32", NULL, line);
+    } else news |= !RegDeleteTreeW(HKEY_CURRENT_USER, program);
+    _snwprintf(line, 4200, L"\"%ls\",0", exe);
+    for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) {
+        _snwprintf(key, 200, L"Software\\Classes\\SystemFileAssociations\\.%ls\\shell\\macrophage", kinds[i]);
+        if (!on) { news |= !RegDeleteTreeW(HKEY_CURRENT_USER, key); continue; }
+        news |= write_key(key, NULL, L"Shrink with macrophage");
+        news |= write_key(key, L"Icon", line);
+        news |= write_key(key, L"MultiSelectModel", L"Player");
+        wcscat(key, L"\\DropTarget");
+        news |= write_key(key, L"Clsid", ASK);
+    }
+    if (news) SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+    if (!on) return 0;
+    // Windows 11 keeps lines like this one behind "Show more options".
+    DWORD n = sizeof build;
+    RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"CurrentBuildNumber", RRF_RT_REG_SZ, NULL, build, &n);
+    return _wtoi(build) >= 22000 ? 2 : 1;
+}
+// Files never come on the command line here.
+int32_t mg_hand(const uint8_t *p, size_t n) { (void)p; (void)n; return 0; }
 
 // ---- The finished picture dragged out ----
 
@@ -1028,6 +1097,8 @@ static DWORD WINAPI own_thread(void *ready) {
     g_win = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClass, L"Macrophage cell", WS_POPUP, 0, 0, 1, 1, NULL, NULL, c.hInstance, NULL);
     if (g_win) {
         RegisterDragDrop(g_win, &g_in);
+        DWORD asked;
+        CoRegisterClassObject(&kAsk, (IUnknown *)&g_make, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, &asked);
         RegisterHotKey(g_win, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'M');
         SetWinEventHook(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART, NULL, held, 0, 0, WINEVENT_OUTOFCONTEXT);
         SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, fronted, 0, 0, WINEVENT_OUTOFCONTEXT);
@@ -1103,7 +1174,8 @@ static int32_t attach(uint64_t host, const uint8_t *code, size_t n) {
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND other = FindWindowW(kClass, NULL);
         DWORD pid = 0;
-        if (other) { GetWindowThreadProcessId(other, &pid); AllowSetForegroundWindow(pid); PostMessageW(other, TELL_SETTINGS, 0, 0); }
+        // Not when Windows started this one for a right-click: the other gets the files.
+        if (other && !wcsstr(GetCommandLineW(), L" -Embedding")) { GetWindowThreadProcessId(other, &pid); AllowSetForegroundWindow(pid); PostMessageW(other, TELL_SETTINGS, 0, 0); }
         return 1;
     }
     g_labels = blood_win_hwnd_for_host(host);

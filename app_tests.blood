@@ -483,3 +483,10 @@ test "replacing the first result is a choice that survives a restart" {
     assert(!Prefs.load("").over)
     assert(Prefs.load(Prefs { over: true }.save()).over)
 }
+
+test "the line in the right-click menu is a choice that survives a restart" {
+    assert(Prefs.load("").menu)
+    assert(!Prefs.load(Prefs { menu: false }.save()).menu)
+    // Ubuntu's Files looks for this line by itself, see linux/files_menu.c.
+    assert(Prefs { menu: false }.save().contains("\nmenu 0\n"))
+}

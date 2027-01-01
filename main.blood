@@ -4,6 +4,7 @@
 ///   macrophage --data DIR ...  keep the settings and results in DIR instead of the usual places
 ///   macrophage --watch DIR ... look for screenshots in DIR, for tests
 ///   macrophage --updates URL KEY ... get updates from another place, signed for another key, for tests
+///   macrophage --shrink FILE... what the right-click menu in Ubuntu's Files runs: give them to the cell
 ///   macrophage --version       say which version this is
 ///   macrophage --take-over ... used by the app itself, see `update.blood`
 namespace macrophage
@@ -59,6 +60,11 @@ extern service Cell {
     fn pixels(slot: i32, w: u32, h: u32, rgba: [u8]) = "mg_pixels";
     /// The whole result, for the clipboard: as RGBA for Windows, as a PNG for Linux.
     fn stock(w: u32, h: u32, rgba: [u8], png: [u8]) = "mg_stock";
+    /// "Shrink with macrophage" in the menu of a right-click on a picture: 1 puts it there, 0 takes it away.
+    /// Answers 0 when it is not there, 1 when it is, and 2 when it is one menu further.
+    fn offer(on: i32) -> i32 = "mg_offer";
+    /// Gives files, with a zero between them, to the copy that runs already. 1 when it took them.
+    fn hand(paths: [u8]) -> i32 = "mg_hand";
     /// Blood has hidden its window: the cell's own window goes too, where it has one.
     fn hide() = "mg_hide";
     /// Brings one of Blood's windows in front of other programs'. A copy started by an update is not let there by itself.
@@ -195,6 +201,12 @@ struct App {
     fan_due: bool = false
     lost: Vec<Lost> = []
     bigger: u64 = 0
+    /// This copy keeps its things in the usual places. Only that one belongs in the right-click menu.
+    usual: bool = true
+    /// Where the line in that menu is, as `Cell.offer` says.
+    offer: i32 = 0
+    /// Files named on the command line, for as soon as the window is up.
+    handed: Vec<str> = []
     /// Files of a drop that is still being named, and how many stacks there have been.
     drops: Vec<Drop> = []
     stacks: u64 = 0
@@ -257,13 +269,19 @@ pub fn main() -> u8 {
         let source = Source { url: "$RELEASES", key: "$KEY" }
         let coming = ""
         let rest: Vec<str> = []
+        let files: Vec<str> = []
+        let usual = true
         let i: u64 = 0
         while i < args.len() {
             if args[i] == "--take-over" && i + 1 < args.len() { coming = args[i + 1].clone(); i += 2; continue }
+            // Not in `rest`, or an update would shrink them once more.
+            if args[i] == "--shrink" { for k in i + 1..args.len() { files.push(args[k].clone()) }; break }
+            // Windows adds this when a right-click starts the app. The files come by themselves.
+            if args[i] == "-Embedding" { i += 1; continue }
             rest.push(args[i].clone())
             if args[i] == "--version" { try { std.sys.Stdio.write_out("$VERSION\n")? } catch { _ => return 1 }; return 0 }
             else if args[i] == "--updates" && i + 2 < args.len() { source = Source { url: args[i + 1].clone(), key: args[i + 2].clone(), trial: true }; rest.push(args[i + 1].clone()); rest.push(args[i + 2].clone()); i += 2 }
-            else if args[i] == "--data" && i + 1 < args.len() { dir = args[i + 1].clone(); results = "$dir/results"; rest.push(args[i + 1].clone()); i += 1 }
+            else if args[i] == "--data" && i + 1 < args.len() { usual = false; dir = args[i + 1].clone(); results = "$dir/results"; rest.push(args[i + 1].clone()); i += 1 }
             else if args[i] == "--watch" && i + 1 < args.len() { given = args[i + 1].clone(); rest.push(args[i + 1].clone()); i += 1 }
             else if args[i] == "--convert" && i + 1 < args.len() { file = args[i + 1].clone(); i += 1 }
             i += 1
@@ -272,7 +290,12 @@ pub fn main() -> u8 {
         let data = data_in(home)
         let at: Option<Seat> = if source.key == "" { .None } else { seat(me, dir, data, source.trial) }
         if coming != "" { return if at is .Some(s) { take_over(s, dir, coming, rest) } else { 1 } }
-        if file == "" { if heir(me, data) is .Some(exe) { if pass_on(exe, rest) { return 0 } } }
+        if files.len() > 0 { if Cell.hand(std.bytes.of_str(joined(files)).view_of()) == 1 { return 0 } }
+        if file == "" { if heir(me, data) is .Some(exe) {
+            let all = rest.clone()
+            if files.len() > 0 { all.push("--shrink"); for f in files { all.push(f.clone()) } }
+            if pass_on(exe, all) { return 0 }
+        } }
         let first = false
         let book = try { Book.load(std.sys.Fs.read_text("$dir/settings.txt")?) } catch { _ => { first = true; Book.first() } }
         let prefs = try { Prefs.load(std.sys.Fs.read_text("$dir/choices.txt")?) } catch { _ => Prefs {} }
@@ -282,7 +305,7 @@ pub fn main() -> u8 {
         }
         let words = try { std.sys.Fs.read_text("$dir/results.txt")?.split("\n") } catch { _ => [] }
         let look = try { shader.load_source("cell", CELL)? } catch { e => return say("shader: $e", 1) }
-        let a = App { dir, results, book: move book, prefs, into: if words.len() > 1 { words[0].clone() } else { "" }, pattern: if words.len() > 1 && words[1] != "" { words[1].clone() } else { "{name}" }, body: Body {}, look: move look, given, changed: first, source: if at is .Some(_) { .Some(source) } else { .None }, refused: refused(dir) }
+        let a = App { dir, results, book: move book, prefs, into: if words.len() > 1 { words[0].clone() } else { "" }, pattern: if words.len() > 1 && words[1] != "" { words[1].clone() } else { "{name}" }, body: Body {}, look: move look, given, changed: first, source: if at is .Some(_) { .Some(source) } else { .None }, refused: refused(dir), usual, handed: files.clone() }
         if first {
             a.stay.show(7.0)
         }
@@ -290,6 +313,12 @@ pub fn main() -> u8 {
         if end.renew != "" { if at is .Some(s) { let _ = hand_over(s, end.renew, rest) } }
         end.code
     }
+}
+
+priv fn joined(files: Vec<str>) -> str {
+    let out = ""
+    for i in 0..files.len() { out = if i == 0 { files[i].clone() } else { "$out\0${files[i]}" } }
+    out
 }
 
 /// Beside the folder for screenshots, because Pictures has another name in other languages.
@@ -468,7 +497,7 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
             if !r.is_open(.Cell) { continue }
             let code = if on_linux() { "${a.look.wgsl()}" } else { try { a.look.msl()? } catch { e => return say("shader: $e", 1) } }
             let up = Cell.attach(r.window_handle(.Cell), std.bytes.of_str(code).view_of())
-            if up == 1 { return say("macrophage: already running", 0) }
+            if up == 1 { let _ = Cell.hand(std.bytes.of_str(joined(a.handed)).view_of()); return say("macrophage: already running", 0) }
             if up != 0 { return say("cell: ${trouble()}", 1) }
             arrived(a.dir)
             a.before = came_from(a.dir)
@@ -476,7 +505,10 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
             a.next_look = std.sys.Clock.now() + (if a.hurried() { 0 } else { 60_000_000_000 })
             a.login = Cell.login(-1) == 1
             Cell.drags(if a.prefs.drag { 1 } else { 0 })
+            if a.usual { a.offer = Cell.offer(if a.prefs.menu { 1 } else { 0 }) }
             a.refold()
+            for f in a.handed.clone() { a.feed(f.clone()) }
+            a.take(a.book.cur)
             ready = true
             say("ready", 0)
         }
@@ -637,6 +669,9 @@ fn App.event(mut a: App, e: str) needs { std.sys.Fs, std.sys.Clock, Cell } {
     else if w[0] == "out" { a.body.scent = .None }
     else if w[0] == "tap" { a.press() }
     else if w[0] == "all" { a.dropped() }
+    // Picked in the menu of a right-click. That goes on while catching is paused: someone asked for it.
+    else if w[0] == "feed" && w.len() > 1 { a.feed(e[5..e.len()].clone()) }
+    else if w[0] == "fed" { a.take(a.book.cur) }
     // A click on a picture that is still coming out does nothing: only a drag is meant this early.
     else if w[0] == "dismiss" && a.eating is .None && a.side is .None { if !a.leave_row() { a.grab(""); a.forget(); a.stay.left = 0.8 } }
     else if w[0] == "into" && w.len() > 1 { a.into = e[5..e.len()].clone(); a.prefs.beside = false; a.changed = true }
@@ -1179,6 +1214,7 @@ fn App.hunting(mut a: App) needs { std.sys.Fs, std.sys.Clock, Cell } {
 fn App.choose(mut a: App, p: Prefs) needs { Cell } {
     if p.drag != a.prefs.drag { Cell.drags(if p.drag { 1 } else { 0 }) }
     if p.auto != a.prefs.auto { a.look_now = true }
+    if p.menu != a.prefs.menu && a.usual { a.offer = Cell.offer(if p.menu { 1 } else { 0 }) }
     if p.corner != a.prefs.corner { a.stay.show(3.0) }
     a.prefs = p
     a.changed = true

@@ -1028,7 +1028,16 @@ static const sd_bus_vtable kMenu[] = {
     SD_BUS_SIGNAL("LayoutUpdated", "ui", 0),
     SD_BUS_VTABLE_END
 };
-static const sd_bus_vtable kApp[] = { SD_BUS_VTABLE_START(0), SD_BUS_METHOD("Settings", "", "", say_settings, SD_BUS_VTABLE_UNPRIVILEGED), SD_BUS_VTABLE_END };
+// Files picked in the menu of a right-click, from a second copy that was started for them.
+static int say_files(sd_bus_message *q, void *u, sd_bus_error *e) {
+    (void)u; (void)e;
+    const char *path;
+    int r = sd_bus_message_enter_container(q, 'a', "s");
+    while (r >= 0 && (r = sd_bus_message_read(q, "s", &path)) > 0) if (*path == '/') post(fmt("feed %s", path));
+    post(strdup("fed"));
+    return r < 0 ? r : sd_bus_reply_method_return(q, "");
+}
+static const sd_bus_vtable kApp[] = { SD_BUS_VTABLE_START(0), SD_BUS_METHOD("Shrink", "as", "", say_files, SD_BUS_VTABLE_UNPRIVILEGED), SD_BUS_METHOD("Settings", "", "", say_settings, SD_BUS_VTABLE_UNPRIVILEGED), SD_BUS_VTABLE_END };
 
 static void show_icon(void) { sd_bus_call_method_async(g_bus, NULL, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem", NULL, NULL, "s", BUS); }
 // The top bar can start after this program, or start again.
@@ -1047,6 +1056,24 @@ static bool start_bus(void) {
     sd_bus_add_match_async(g_bus, NULL, "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.kde.StatusNotifierWatcher'", on_owner, NULL, NULL);
     show_icon();
     return true;
+}
+
+// Gives files to the Macrophage that runs already. 0 when there is none.
+int32_t mg_hand(const uint8_t *p, size_t n) {
+    sd_bus *b = NULL;
+    sd_bus_message *m = NULL;
+    char *all = text(p, n);
+    bool took = n && sd_bus_open_user(&b) >= 0 && sd_bus_message_new_method_call(b, &m, BUS, "/", BUS, "Shrink") >= 0 && sd_bus_message_open_container(m, 'a', "s") >= 0;
+    for (size_t i = 0; took && i < n; i += strlen(all + i) + 1) {
+        char *whole = realpath(all + i, NULL);
+        took = sd_bus_message_append(m, "s", whole ? whole : all + i) >= 0;
+        free(whole);
+    }
+    took = took && sd_bus_message_close_container(m) >= 0 && sd_bus_call(b, m, 5000000, NULL, NULL) >= 0;
+    sd_bus_message_unref(m);
+    sd_bus_flush_close_unref(b);
+    free(all);
+    return took;
 }
 
 static void run(const char *a, const char *b) { pid_t p; posix_spawnp(&p, a, NULL, NULL, (char *[]){ (char *)a, (char *)b, NULL }, environ); }
@@ -1366,6 +1393,31 @@ int64_t mg_fonts(uint8_t *out, size_t cap) {
     char *beside = fmt("%s/fonts", exe), *shared = fmt("%s/../share/macrophage/fonts", exe);
     int64_t r = give(access(beside, R_OK) ? shared : beside, out, cap);
     free(beside); free(shared);
+    return r;
+}
+
+// The package brings a part for Files that puts the line in its menu, see linux/files_menu.c. A copy that has
+// only updated itself cannot add that, and leaves a script instead, which Files shows under "Scripts".
+#define IN_FILES "/usr/lib/x86_64-linux-gnu/nautilus/extensions-4/libnautilus-macrophage.so"
+int32_t mg_offer(int32_t on) {
+    const char *d = getenv("XDG_DATA_HOME");
+    char *dir = d && *d ? fmt("%s/nautilus/scripts", d) : fmt("%s/.local/share/nautilus/scripts", home()), *at = fmt("%s/Shrink with macrophage", dir);
+    bool part = !access(IN_FILES, R_OK);
+    int32_t r = on ? part ? 1 : 2 : 0;
+    if (r != 2) unlink(at);
+    else {
+        char exe[4096];
+        ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+        exe[MAX(n, 0)] = 0;
+        make_dirs(dir);
+        int fd = open(at, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0755);
+        FILE *f = fd >= 0 ? fdopen(fd, "w") : NULL;
+        if (f) {
+            fprintf(f, "#!/bin/sh\n# Made by macrophage. Its settings take this away again, under \"catch\".\nset -f\nIFS='\n'\nexec '%s' --shrink $NAUTILUS_SCRIPT_SELECTED_FILE_PATHS\n", access("/usr/bin/macrophage", X_OK) ? exe : "/usr/bin/macrophage");
+            fclose(f);
+        } else r = 0;
+    }
+    free(dir); free(at);
     return r;
 }
 

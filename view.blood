@@ -291,7 +291,7 @@ pub fn options_view(a: App, mut v: ui.View<Msg>) {
             }
             // Scrolls when the window is too short for a tab. Each tab keeps its own place.
             v.scroll("body${a.tab}", ui.Box { w: .Fill, h: .Fill, gap: 18.0 }) { mut v =>
-            if a.tab == 0 { catching(a.prefs, mut v) } else if a.tab == 1 { converting(a.book, a.sure, mut v) } else if a.tab == 2 { saving(a, mut v) } else { about_app(a, mut v) }
+            if a.tab == 0 { catching(a, mut v) } else if a.tab == 1 { converting(a.book, a.sure, mut v) } else if a.tab == 2 { saving(a, mut v) } else { about_app(a, mut v) }
             v.rect("end", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 10.0 } })
             }
         }
@@ -366,7 +366,8 @@ priv fn converting(b: Book, sure: bool, mut v: ui.View<Msg>) {
 }
 
 /// What the cell comes out for.
-priv fn catching(p: Prefs, mut v: ui.View<Msg>) {
+priv fn catching(a: App, mut v: ui.View<Msg>) {
+    let p = a.prefs
     setting(mut v, "auto", "new screenshots", if p.auto { "shrunk and converted as soon as you take them." } else { "left alone. you can still drag pictures in." }) { mut v =>
         let q = p
         q.auto = true
@@ -388,6 +389,23 @@ priv fn catching(p: Prefs, mut v: ui.View<Msg>) {
         q.drag = false
         choice(mut v, "off", "stay hidden", !p.drag, .Choose(q))
     }
+    setting(mut v, "menu", "right-click a picture", menu_help(p.menu, a.offer)) { mut v =>
+        // A Mac keeps this list itself.
+        if on_mac() { return }
+        let q = p
+        q.menu = true
+        choice(mut v, "on", "offer to shrink it", p.menu, .Choose(q))
+        q.menu = false
+        choice(mut v, "off", "stay out of the menu", !p.menu, .Choose(q))
+    }
+}
+
+/// Where "Shrink with macrophage" is to be found. `at` is the answer of `Cell.offer`.
+pub fn menu_help(on: bool, at: i32) -> str {
+    let name = "\"shrink with macrophage\""
+    if on_mac() { return "$name is under services. to hide it: system settings, keyboard, keyboard shortcuts, services." }
+    if !on { return "nothing about macrophage in that menu." }
+    if at == 2 { if on_linux() { "$name is under scripts." } else { "$name is under show more options." } } else { "$name is in the menu. pick several pictures to shrink them together." }
 }
 
 /// Where the results go, and what becomes of the original.

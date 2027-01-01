@@ -15,4 +15,11 @@
   <key>NSDesktopFolderUsageDescription</key><string>Your Mac saves screenshots on the Desktop. macrophage looks there for new ones.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>Your screenshots are saved in Documents. macrophage looks there for new ones.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>Your screenshots are saved in Downloads. macrophage looks there for new ones.</string>
+  <key>NSServices</key><array><dict>
+    <key>NSMenuItem</key><dict><key>default</key><string>Shrink with macrophage</string></dict>
+    <key>NSMessage</key><string>shrink</string>
+    <key>NSPortName</key><string>macrophage</string>
+    <key>NSRequiredContext</key><dict/>
+    <key>NSSendFileTypes</key><array><string>public.image</string></array>
+  </dict></array>
 </dict></plist>

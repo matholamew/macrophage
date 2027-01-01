@@ -21,7 +21,7 @@ jobs:
       - name: Install libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-19 lld-19 pkg-config patchelf libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libsystemd-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libheif1 libheif-plugin-libde265 xvfb mesa-vulkan-drivers dbus
+          sudo apt-get install -y clang-19 lld-19 pkg-config patchelf libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libsystemd-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libnautilus-extension-dev libheif1 libheif-plugin-libde265 xvfb mesa-vulkan-drivers dbus
           curl -fsSL -o "$RUNNER_TEMP/wgpu.zip" https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip
           echo "$WGPU_SHA256  $RUNNER_TEMP/wgpu.zip" | sha256sum -c
           sudo unzip -q "$RUNNER_TEMP/wgpu.zip" 'include/*' 'lib/*.so' -d /usr/local
@@ -63,6 +63,8 @@ jobs:
         run: powershell -STA -ExecutionPolicy Bypass -File tests/copied.ps1
       - name: Use it on the desktop
         run: powershell -STA -ExecutionPolicy Bypass -File tests\windows.ps1
+      - name: Shrink pictures from Explorer's menu
+        run: powershell -STA -ExecutionPolicy Bypass -File tests\menu.ps1
       - name: Update from one version to the next
         shell: bash
         run: tests/update.sh
@@ -104,6 +106,8 @@ jobs:
         run: tests/dates.sh build/Macrophage.app/Contents/MacOS/macrophage
       - name: Several pictures at once, on the desktop
         run: tests/several-mac.sh build/Macrophage.app/Contents/MacOS/macrophage
+      - name: Shrink pictures from Finder's menu
+        run: tests/menu-mac.sh build/Macrophage.app
       - run: ditto -c -k --keepParent build/Macrophage.app build/Macrophage.zip
       - uses: actions/upload-artifact@v4
         with: { name: macrophage-mac, path: build/Macrophage.zip }

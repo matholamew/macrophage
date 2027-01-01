@@ -32,10 +32,19 @@ mkdir -p "$app/Contents/Resources/licenses"
 cp "$here/LICENSE" "$here/THIRD_PARTY.txt" "$app/Contents/Resources/licenses/"
 cp "$tools/.blood/default/LICENSE" "$app/Contents/Resources/licenses/Blood-LICENSE.txt"
 cp "$tools/.blood/default/THIRD-PARTY-NOTICES.md" "$app/Contents/Resources/licenses/Blood-THIRD-PARTY-NOTICES.md"
+# The line in Finder's menu is a small program of its own, which Finder only loads when it is signed for a sandbox.
+part="$app/Contents/PlugIns/finder.appex"
+mkdir -p "$part/Contents/MacOS" "$part/Contents/Resources"
+clang -fobjc-arc -fapplication-extension -O2 -Wall -Wextra -Wno-unused-parameter -Werror -mmacosx-version-min=15.0 -framework Cocoa -framework FinderSync \
+    -framework UniformTypeIdentifiers -Wl,-e,_NSExtensionMain "$here/mac/finder.m" -o "$part/Contents/MacOS/finder"
+sed "s/VERSION/$("$here/tools/version.sh")/" "$here/mac/finder.plist" > "$part/Contents/Info.plist"
+sips -z 64 64 "$here/fonts/cell.png" --out "$part/Contents/Resources/cell.png" >/dev/null
 # Without SIGN_AS the signature is only for this build. Releases are signed again, see tools/release.sh.
 if [ -n "${SIGN_AS:-}" ]; then
+    codesign --force --options runtime --timestamp --sign "$SIGN_AS" --entitlements "$here/mac/finder.entitlements" "$part"
     codesign --force --options runtime --timestamp --sign "$SIGN_AS" "$app"
 else
+    codesign --force --sign - --entitlements "$here/mac/finder.entitlements" "$part"
     codesign --force --sign - "$app"
 fi
 echo "Built $app"

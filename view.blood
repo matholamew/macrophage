@@ -392,8 +392,6 @@ priv fn catching(a: App, mut v: ui.View<Msg>) {
         choice(mut v, "off", "stay hidden", !p.drag, .Choose(q))
     }
     setting(mut v, "menu", "right-click a picture", menu_help(p.menu, a.offer)) { mut v =>
-        // A Mac keeps this list itself.
-        if on_mac() { return }
         let q = p
         q.menu = true
         choice(mut v, "on", "offer to shrink it", p.menu, .Choose(q))
@@ -405,8 +403,9 @@ priv fn catching(a: App, mut v: ui.View<Msg>) {
 /// Where "Shrink with macrophage" is to be found. `at` is the answer of `Cell.offer`.
 pub fn menu_help(on: bool, at: i32) -> str {
     let name = "\"shrink with macrophage\""
-    if on_mac() { return "$name is under services. to hide it: system settings, keyboard, keyboard shortcuts, services." }
     if !on { return "nothing about macrophage in that menu." }
+    if at == 3 { return "move macrophage to your applications folder first, and open it there." }
+    if at == 0 && on_mac() { return "macOS has it switched off. choose \"stay out of the menu\" and then this again." }
     if at == 2 { if on_linux() { "$name is under scripts." } else { "$name is under show more options." } } else { "$name is in the menu. pick several pictures to shrink them together." }
 }
 

@@ -209,20 +209,55 @@ static NSArray<NSURL *> *files_on(NSPasteboard *b) {
 
 static MGTouch *g_touch;
 
-// "Shrink with macrophage" in Finder's menu. What is offered is in mac/Info.plist, under NSServices. macOS
-// starts the app first when it is not running.
-@interface MGService : NSObject
-@end
-@implementation MGService
-- (void)shrink:(NSPasteboard *)b userData:(NSString *)u error:(NSString **)e {
-    NSArray<NSURL *> *files = files_on(b);
-    for (NSURL *f in files) post([@"feed " stringByAppendingString:f.path]);
+// "Shrink with macrophage" in Finder's menu is an extension, mac/finder.m. It leaves the names of the files on a
+// clipboard of its own, and calls. An app that it had to start finds them there.
+static NSString *const kFinder = @"app.macrophage.mac.finder";
+static void taken_in(void) {
+    NSPasteboard *b = [NSPasteboard pasteboardWithName:kFinder];
+    NSDictionary *d = [b propertyListForType:@"app.macrophage.files"];
+    if (![d isKindOfClass:NSDictionary.class]) return;
+    [b clearContents];
+    NSNumber *at = d[@"at"]; NSArray *files = d[@"files"];
+    // Left behind by a start that came to nothing.
+    if (![at isKindOfClass:NSNumber.class] || ![files isKindOfClass:NSArray.class] || fabs(NSDate.date.timeIntervalSince1970 - at.doubleValue) > 60) return;
+    for (NSString *f in files) if ([f isKindOfClass:NSString.class]) post([@"feed " stringByAppendingString:f]);
     if (files.count) post(@"fed");
 }
-@end
-// Finder shows what is offered by itself, and the person decides in System Settings. This only makes macOS
-// look again, for an app that has just been put there or updated itself.
-int32_t mg_offer(int32_t on) { (void)on; NSUpdateDynamicServices(); return 2; }
+// Runs macOS's own tool for extensions, and gives back what it says.
+static NSString *pluginkit(NSArray<NSString *> *args) {
+    NSTask *t = [NSTask new];
+    NSPipe *out = [NSPipe pipe];
+    t.executableURL = [NSURL fileURLWithPath:@"/usr/bin/pluginkit"];
+    t.arguments = args; t.standardOutput = out; t.standardError = NSFileHandle.fileHandleWithNullDevice;
+    if (![t launchAndReturnError:nil]) return @"";
+    NSData *d = [out.fileHandleForReading readDataToEndOfFile];
+    [t waitUntilExit];
+    return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
+}
+// macOS leaves such an extension off. macrophage switches it on once; after that, whoever switches it off in
+// System Settings is not overruled, only by choosing it again here (`on` is 2 then). That tool can take
+// a while, so the answer comes later, as "offer N".
+int32_t mg_offer(int32_t on) {
+    static id calls;
+    static dispatch_queue_t line;
+    if (!calls) {
+        calls = [NSDistributedNotificationCenter.defaultCenter addObserverForName:kFinder object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; taken_in(); }];
+        line = dispatch_queue_create("app.macrophage.finder", DISPATCH_QUEUE_SERIAL);
+        taken_in();
+    }
+    NSString *mine = [NSBundle.mainBundle.builtInPlugInsPath stringByAppendingPathComponent:@"finder.appex"];
+    // Opened straight from the downloads, macOS runs a copy in a place that will be gone.
+    if ([mine containsString:@"/AppTranslocation/"] || ![NSFileManager.defaultManager fileExistsAtPath:mine]) return 3;
+    dispatch_async(line, ^{
+        NSUserDefaults *notes = NSUserDefaults.standardUserDefaults;
+        if (![pluginkit(@[@"-m", @"-v", @"-i", kFinder]) containsString:mine]) pluginkit(@[@"-a", mine]);
+        if (!on) { pluginkit(@[@"-e", @"ignore", @"-i", kFinder]); [notes removeObjectForKey:@"finder"]; }
+        else if (on == 2 || ![notes boolForKey:@"finder"]) { pluginkit(@[@"-e", @"use", @"-i", kFinder]); [notes setBool:YES forKey:@"finder"]; }
+        bool there = [pluginkit(@[@"-m", @"-i", kFinder]) hasPrefix:@"+"];
+        dispatch_async(dispatch_get_main_queue(), ^{ post(there ? @"offer 1" : @"offer 0"); });
+    });
+    return on ? 1 : 0;
+}
 // Opening the app again never starts a second one here.
 int32_t mg_hand(const uint8_t *p, size_t n) { (void)p; (void)n; return 0; }
 
@@ -486,8 +521,6 @@ int32_t mg_attach(uint64_t host, const uint8_t *msl, size_t n) {
         [g_touch registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         [win.contentView addSubview:g_touch];
         blood_mac_set_post_pass(host, draw, NULL);
-        static MGService *service;
-        NSApp.servicesProvider = service = [MGService new];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         EventTypeSpec kind = { kEventClassKeyboard, kEventHotKeyPressed };
         static EventHotKeyRef key;

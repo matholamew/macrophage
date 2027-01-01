@@ -18,6 +18,8 @@ security list-keychains -d user | tr -d '"' | sed 's/^ *//' > "$work/list"
 others=()
 while IFS= read -r one; do others+=("$one"); done < "$work/list"
 security list-keychains -d user -s "$keychain" ${others[@]+"${others[@]}"}
+# What is inside first, each part with what it is allowed.
+codesign --force --sign Macrophage --keychain "$keychain" --entitlements "$(dirname "$0")/../mac/finder.entitlements" "$app/Contents/PlugIns/finder.appex"
 codesign --force --sign Macrophage --keychain "$keychain" "$app"
 codesign --verify --deep --strict "$app"
 # This is what macOS compares: the name and the certificate, not the build.

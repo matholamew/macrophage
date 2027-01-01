@@ -108,8 +108,12 @@ jobs:
         run: tests/dates.sh build/Macrophage.app/Contents/MacOS/macrophage
       - name: Several pictures at once, on the desktop
         run: tests/several-mac.sh build/Macrophage.app/Contents/MacOS/macrophage
-      - name: Shrink pictures from Finder's menu
-        run: tests/menu-mac.sh build/Macrophage.app
+      - name: Shrink pictures from Finder's menu, signed the way a release is
+        run: |
+          tools/make-keys.sh --local
+          cp -R build/Macrophage.app "$RUNNER_TEMP/Macrophage.app"
+          MAC_CERTIFICATE="$(openssl base64 -in "$HOME/Library/Application Support/Macrophage keys/certificate.p12")" tools/sign-mac.sh "$RUNNER_TEMP/Macrophage.app"
+          tests/menu-mac.sh "$RUNNER_TEMP/Macrophage.app"
       - run: ditto -c -k --keepParent build/Macrophage.app build/Macrophage.zip
       - uses: actions/upload-artifact@v4
         with: { name: macrophage-mac, path: build/Macrophage.zip }
@@ -134,6 +138,18 @@ jobs:
           tests/try-update-mac.sh update
           tests/try-update-mac.sh restore && [ ! -e ~/Applications/Macrophage.app ]
 
+  # Finder's menu once more, on a newer macOS.
+  mac-26:
+    needs: mac
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: macrophage-mac, path: build }
+      - run: ditto -x -k build/Macrophage.zip build
+      - run: tests/menu-mac.sh build/Macrophage.app
+
   # A push to main becomes a release when it brings a new version number, once every test has passed.
   # Until update.blood names a public key there are no releases.
   version:
@@ -152,7 +168,7 @@ jobs:
 
   # The only job that can read the secrets. It builds nothing and runs nobody else's actions.
   release:
-    needs: [version, linux, windows, windows-heic, mac]
+    needs: [version, linux, windows, windows-heic, mac, mac-26]
     if: needs.version.outputs.release == 'yes'
     runs-on: macos-15
     timeout-minutes: 15

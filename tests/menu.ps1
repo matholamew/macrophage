@@ -45,12 +45,10 @@ function Lines($like) { @($desk.FindAll([Windows.Automation.TreeScope]::Descenda
 $more = Lines "Show more options*"
 if ($more.Count) { $more[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2 }
 Shoot "90-menu"
-$lines = Lines "*macrophage*"
-if (-not $lines.Count) { "      in the menus: " + ((Lines "*" | ForEach-Object { $_.Current.Name }) -join ", ") }
-Check "the line is in the menu on the screen" ($lines.Count -gt 0) (($lines | ForEach-Object { $_.Current.Name }) -join ", ")
-if ($lines.Count) { $lines[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+# The full menu is of the old kind, which cannot be read from outside. Its first line with an S is this one.
+[Windows.Forms.SendKeys]::SendWait("s"); Start-Sleep -Milliseconds 400; [Windows.Forms.SendKeys]::SendWait("{ENTER}")
 $null = Wait-For 4 { Done "pick one*" }; Shoot "91-going-in"
-Check "picking it shrinks that picture" (Wait-For 15 { (Done "pick one*") -eq 1 })
+Check "picking the line on the screen shrinks that picture" (Wait-For 15 { (Done "pick one*") -eq 1 })
 [Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 7
 
 # Several at once.

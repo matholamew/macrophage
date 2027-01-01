@@ -165,7 +165,8 @@ if (-not $item) { throw "no file to drag in Explorer" }
 $b = $item.Current.BoundingRectangle; $ix = [int]($b.X + [Math]::Min(45, $b.Width / 2)); $iy = [int]($b.Y + $b.Height / 3)
 "      the file is at $ix, $iy"
 [Desk]::Move($ix, $iy); Start-Sleep -Milliseconds 300; [Desk]::Down(); [Desk]::Glide($ix, $iy, 500, 440)
-Check "it comes out while a file is dragged" (Wait-For 3 { (Cell).Shown }); Start-Sleep 1; Shoot "6-dragging-in"
+# A busy Explorer now and then only starts the drag when the pointer moves again.
+Check "it comes out while a file is dragged" (Wait-For 8 { [Desk]::Glide(500, 440, 520, 440); [Desk]::Glide(520, 440, 500, 440); (Cell).Shown }); Start-Sleep 1; Shoot "6-dragging-in"
 [Desk]::Glide(500, 440, $belly[0], $belly[1]); Start-Sleep -Milliseconds 500; Shoot "6b-over"; [Desk]::Up()
 Check "it eats a dragged picture" (Wait-For 12 { @(Get-ChildItem $results -Filter "*.webp").Count -gt $before }) (@(Get-ChildItem $results -Filter "*.webp" | ForEach-Object Name) -join ", ")
 Check "the dragged file is still there" (@(Get-ChildItem $folder).Count -eq 1)

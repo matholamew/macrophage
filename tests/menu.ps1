@@ -19,6 +19,7 @@ foreach ($n in "one", "two a", "two b", ("two c " + [char]0xE9), "late") {
     $g.DrawString($n, (New-Object Drawing.Font "Segoe UI", 90), [Drawing.Brushes]::White, 40, 200); $g.Dispose(); $b.Save("$mine\pick $n.png"); $b.Dispose()
 }
 "words" | Set-Content "$mine\words.txt"
+$mine = (Get-Item $mine).FullName
 $shell = New-Object -ComObject Shell.Application
 $root = "HKCU:\Software\Classes\SystemFileAssociations\.png\shell\macrophage"
 function Item($name) { $shell.NameSpace($mine).ParseName($name) }
@@ -33,9 +34,10 @@ Start-Sleep 9
 
 # By hand: Explorer's own menu. Windows 11 has a short one first, and this line is behind "Show more options".
 Start-Process explorer.exe "`"$mine`""
-function Window { $shell.Windows() | Where-Object { $_.Document.Folder.Self.Path -eq $mine } | Select-Object -First 1 }
-$null = Wait-For 15 { Window }
-Start-Sleep 2; (Window).Document.SelectItem((Item "pick one.png"), 29); Start-Sleep 1
+function Window { $shell.Windows() | Where-Object { $_.LocationName -eq "menu test" } | Select-Object -First 1 }
+Check "Explorer opens" (Wait-For 20 { Window })
+Start-Sleep 2; $w = Window
+if ($w) { $w.Document.SelectItem($w.Document.Folder.ParseName("pick one.png"), 29); Start-Sleep 1 }
 [Windows.Forms.SendKeys]::SendWait("+{F10}"); Start-Sleep 2; Shoot "89-short-menu"
 $desk = [Windows.Automation.AutomationElement]::RootElement
 $is = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::MenuItem)

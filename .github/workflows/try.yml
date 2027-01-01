@@ -11,7 +11,7 @@ jobs:
       - run: ./build.sh
       - name: sign
         run: |
-          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          export PATH="/usr/bin:$PATH"
           tools/make-keys.sh --local
           MAC_CERTIFICATE="$(openssl base64 -in "$HOME/Library/Application Support/Macrophage keys/certificate.p12")" tools/sign-mac.sh build/Macrophage.app
       - run: tests/menu-mac.sh build/Macrophage.app

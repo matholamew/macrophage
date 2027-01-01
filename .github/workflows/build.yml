@@ -37,6 +37,8 @@ jobs:
           sudo apt-get install -y ./build/*.deb
           ldd /usr/bin/macrophage
           ! ldd /usr/bin/macrophage | grep -q 'not found'
+      - name: Take pictures from the menu of Files
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24 -noreset" tests/menu-linux.sh
       - uses: actions/upload-artifact@v4
         with: { name: macrophage-ubuntu, path: build/macrophage* }
       - name: Update from one version to the next

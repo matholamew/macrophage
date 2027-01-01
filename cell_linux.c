@@ -1062,7 +1062,8 @@ static bool start_bus(void) {
 int32_t mg_hand(const uint8_t *p, size_t n) {
     sd_bus *b = NULL;
     sd_bus_message *m = NULL;
-    char *all = text(p, n);
+    char *all = calloc(n + 1, 1);
+    memcpy(all, p, n);
     bool took = n && sd_bus_open_user(&b) >= 0 && sd_bus_message_new_method_call(b, &m, BUS, "/", BUS, "Shrink") >= 0 && sd_bus_message_open_container(m, 'a', "s") >= 0;
     for (size_t i = 0; took && i < n; i += strlen(all + i) + 1) {
         char *whole = realpath(all + i, NULL);

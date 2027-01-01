@@ -17,6 +17,7 @@ file per system, in Objective-C or C, for the parts Blood does not cover.
 - on Windows, also when you take a screenshot that is only copied: Print Screen, Alt+Print Screen or Windows+Shift+S.
   Other pictures you copy are left alone
 - you start dragging a picture in another app
+- you right-click pictures in your file manager and pick "Shrink with macrophage"
 - you pick "show the cell" in its menu
 
 Drag the finished picture out as soon as it leaves the cell. It hangs there for 30 seconds, and then both leave.
@@ -27,6 +28,18 @@ blood type) and undo. A click on it puts it away. The file stays in `~/Pictures/
 side, and a spot such as "+5" stands for the rest: click it to open their folder. Point at one of the three for its own size and
 words. All of them are on the clipboard together, as files. If one can't be read, the others still come out and a line
 names it.
+
+**From the right-click menu.** Right-click one or more pictures and pick "Shrink with macrophage". They are treated like
+pictures you drag in, and macrophage starts if it was not running.
+
+- **Mac:** in Finder, under Services. macOS keeps that list: System Settings, Keyboard, Keyboard Shortcuts, Services.
+- **Windows 10:** in the menu itself. **Windows 11:** under "Show more options", or press Shift+F10. Windows only lets signed
+  apps into the short menu.
+- **Ubuntu:** in the menu of Files. A macrophage that was installed before 0.1.9 and updated itself shows it under "Scripts"
+  until you install the newer package and log in again.
+
+On Windows and Ubuntu you can turn it off under "catch" in the settings. Do that before you delete macrophage on Windows,
+or the line stays in the menu.
 
 **Mark up** hides what others should not see, before you paste it. Drag over it to blur or cover it, draw an arrow, or
 crop. Click a mark to take it away. "copy" (or Enter) saves the marked picture beside the first one, with "covered",
@@ -89,7 +102,7 @@ time. You only need to allow it once, and only do that for a copy from this repo
 
 In the menu bar or tray icon, with Control+Option+M (Ctrl+Alt+M on Windows and Linux), or by right-clicking the cell. They stay as you set them.
 
-- **catch**: whether to catch new screenshots, whether to skip small ones, and whether to come out for a drag
+- **catch**: whether to catch new screenshots, whether to skip small ones, whether to come out for a drag, and whether to be in the right-click menu
 - **convert**: up to four blood types, each a saved set of choices: format (same, WebP, JPG, PNG), colors, JPG quality,
   width (a percentage, a number of pixels, or Retina to normal size) and a limit for the size of the file
 - **save**: whether each result is copied, what it says about a photo, whether a marked-up picture replaces the first result, which folder it goes in, its name, with `{name}`, `{date}` and `{time}`, and
@@ -182,6 +195,7 @@ runs for `main` alone. On a free account GitHub can only limit them like that in
 | `photo.blood` | opening pictures the right way up, HEIC too, and leaving out where they were taken |
 | `recipe.blood`, `quantize.blood`, `png.blood` | turning pictures into other pictures |
 | `update.blood` | finding, checking and installing a newer version |
+| `linux/files_menu.c` | the line in the right-click menu of Ubuntu's Files |
 | `view.blood` | labels and the options window |
 | `portrait.blood` | the living cell in the settings window, worked out without the graphics card |
 | `cell_mac.m`, `cell_win.c`, `cell_linux.c` | menu bar or tray, dragging, shortcut, folder watching, drawing the cell, for each system |

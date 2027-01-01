@@ -235,8 +235,9 @@ static NSString *pluginkit(NSArray<NSString *> *args) {
     return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
 }
 // macOS leaves such an extension off. macrophage switches it on once; after that, whoever switches it off in
-// System Settings is not overruled, only by choosing it again here (`on` is 2 then). That tool can take
-// a while, so the answer comes later, as "offer N".
+// System Settings is not overruled, only by choosing it again here (`on` is 2 then). After an update Finder can go on with
+// the one that is gone, so it is switched off and on for it. That tool can take a while, so the answer comes later, as
+// "offer N".
 int32_t mg_offer(int32_t on) {
     static id calls;
     static dispatch_queue_t line;
@@ -250,10 +251,18 @@ int32_t mg_offer(int32_t on) {
     if ([mine containsString:@"/AppTranslocation/"] || ![NSFileManager.defaultManager fileExistsAtPath:mine]) return 3;
     dispatch_async(line, ^{
         NSUserDefaults *notes = NSUserDefaults.standardUserDefaults;
+        struct stat is = { 0 };
+        stat([mine stringByAppendingPathComponent:@"Contents/MacOS/finder"].fileSystemRepresentation, &is);
+        NSString *this = [NSString stringWithFormat:@"%llu %ld", (unsigned long long)is.st_ino, (long)is.st_mtimespec.tv_sec], *known = [notes stringForKey:@"finder"];
         if (![pluginkit(@[@"-m", @"-v", @"-i", kFinder]) containsString:mine]) pluginkit(@[@"-a", mine]);
         if (!on) { pluginkit(@[@"-e", @"ignore", @"-i", kFinder]); [notes removeObjectForKey:@"finder"]; }
-        else if (on == 2 || ![notes boolForKey:@"finder"]) { pluginkit(@[@"-e", @"use", @"-i", kFinder]); [notes setBool:YES forKey:@"finder"]; }
-        bool there = [pluginkit(@[@"-m", @"-i", kFinder]) hasPrefix:@"+"];
+        bool there = on && [pluginkit(@[@"-m", @"-i", kFinder]) hasPrefix:@"+"];
+        if (on && (on == 2 || !known || (there && ![known isEqualToString:this]))) {
+            if (there) { pluginkit(@[@"-e", @"ignore", @"-i", kFinder]); usleep(500000); }
+            pluginkit(@[@"-e", @"use", @"-i", kFinder]);
+            there = [pluginkit(@[@"-m", @"-i", kFinder]) hasPrefix:@"+"];
+        }
+        if (on) [notes setObject:this forKey:@"finder"];
         dispatch_async(dispatch_get_main_queue(), ^{ post(there ? @"offer 1" : @"offer 0"); });
     });
     return on ? 1 : 0;

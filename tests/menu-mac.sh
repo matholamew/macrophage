@@ -54,7 +54,7 @@ line="Shrink with macrophage"
 state() { pluginkit -m -i $id | cut -c1; }
 # menu NAME FILE...: chooses the files and opens the menu on the one that shows NAME
 menu() {
-    local name=$1; shift
+    local name=$1; shift; "$t/h" escape
     osascript - "$@" >/dev/null <<'A'
 on run v
     set all to {}
@@ -100,7 +100,7 @@ check "one macrophage" '[ "$(pgrep -x macrophage | wc -l)" -eq 1 ]'
 # As an update does it: another app in the same place, while Finder goes on.
 pkill -x macrophage; sleep 1; mv "$app" "$t/old.app"; cp -R "$1" "$app"; rm -rf "$t/old.app"; open -g "$app"; sleep 12
 menu newer.png "$mine/newer.png"
-check "it still works after an update" 'pick && wait_for 20 "[ \$(many newer) -eq 1 ]"'
+shoot; check "it still works after an update" 'pick && wait_for 20 "[ \$(many newer) -eq 1 ]"'
 # Switched off in System Settings, and then here.
 pkill -x macrophage; pluginkit -e ignore -i $id; open -g "$app"; sleep 10
 check "switched off in System Settings, it stays off" '[ "$(state)" = - ]'

@@ -13,6 +13,6 @@
 **Ubuntu** (`macrophage-ubuntu.deb`, 24.04 or later, Intel or AMD): `sudo apt install ./macrophage-ubuntu.deb`. Then log out and back in once, for the right-click menu.
 
 **Shrink pictures from the right-click menu.** Right-click one or more pictures and pick "Shrink with macrophage":
-- **Mac:** in Finder, under **Services**.
+- **Mac:** in the menu of Finder itself.
 - **Windows 11:** hold **Shift** while you right-click, or choose **Show more options**. **Windows 10:** in the menu itself.
 - **Ubuntu:** in the menu of Files. If it is under **Scripts**, your copy updated itself from before 0.1.9: install `macrophage-ubuntu.deb` over it once and log in again. Your settings stay.

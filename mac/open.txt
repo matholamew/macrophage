@@ -15,5 +15,4 @@ You only need to do this once.
 
 After that it lives in the menu bar. Take a screenshot to see it work.
 
-Or right-click a picture in Finder and choose Services, then
-"Shrink with macrophage".
+Or right-click a picture in Finder and choose "Shrink with macrophage".

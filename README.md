@@ -97,8 +97,9 @@ Log out and back in once, and "Shrink with macrophage" is in the right-click men
 
 macrophage adds "Shrink with macrophage" by itself, the first time it runs. It is for pictures only.
 
-- **Mac:** right-click a picture in Finder, then **Services**, **Shrink with macrophage**. To do without the menu, give it
-  keys of its own: **System Settings**, **Keyboard**, **Keyboard Shortcuts**, **Services**. Unticking it there hides it.
+- **Mac:** right-click a picture in Finder. The line is in the menu itself. macrophage switches its Finder extension on
+  once, the first time it runs from your Applications folder. To switch it off: "catch" in macrophage's settings, or
+  System Settings, General, Login Items & Extensions.
 - **Windows 11:** hold **Shift** while you right-click a picture, or right-click and choose **Show more options**. Windows
   only lets signed apps into the short menu.
 - **Windows 10:** right-click a picture. The line is in the menu itself.
@@ -106,7 +107,7 @@ macrophage adds "Shrink with macrophage" by itself, the first time it runs. It i
   in again. If you had macrophage before 0.1.9 and it updated itself, the line is under **Scripts**. Install
   the newest `macrophage-ubuntu.deb` over it once, as above, to move it. Your settings stay.
 
-On Windows and Ubuntu you can turn it off under "catch" in the settings. Do that before you delete macrophage on Windows,
+You can turn it off under "catch" in the settings. Do that before you delete macrophage on Windows,
 or the line stays in the menu.
 
 ## Settings
@@ -207,6 +208,7 @@ runs for `main` alone. On a free account GitHub can only limit them like that in
 | `photo.blood` | opening pictures the right way up, HEIC too, and leaving out where they were taken |
 | `recipe.blood`, `quantize.blood`, `png.blood` | turning pictures into other pictures |
 | `update.blood` | finding, checking and installing a newer version |
+| `mac/finder.m` | the line in the right-click menu of Finder, an extension that cannot open your files |
 | `linux/files_menu.c` | the line in the right-click menu of Ubuntu's Files |
 | `view.blood` | labels and the options window |
 | `portrait.blood` | the living cell in the settings window, worked out without the graphics card |

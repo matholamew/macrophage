@@ -74,7 +74,7 @@ extern service Cell {
 @derive(Copy, Eq)
 pub enum Win { Cell, Options, Mark }
 
-pub enum Msg { Tick, Look, Close, Use(u64), Shape(Form), Shrink(u64), Size(u64), Quality(u64), Fit(u64), Add, Remove, Choose(Prefs), Tab(u64), Login, Results, Beside(bool), Elsewhere, Name(str), Check, Renew, Pick(u64), Pen(ui.DragKind, At), Unmark, Leave, Stamp }
+pub enum Msg { Tick, Look, Close, Use(u64), Shape(Form), Shrink(u64), Size(u64), Quality(u64), Fit(u64), Add, Remove, First, Choose(Prefs), Tab(u64), Login, Results, Beside(bool), Elsewhere, Name(str), Check, Renew, Pick(u64), Pen(ui.DragKind, At), Unmark, Leave, Stamp }
 
 /// Which system this was built for.
 pub fn on_linux() -> bool { std.os.target_os() == 0u8 }
@@ -85,6 +85,10 @@ pub fn on_windows() -> bool { std.os.target_os() == 2u8 }
 /// picture to mark up, made smaller, with the size it really has. Slot 5 is for the row, and 6 the whole of a
 /// picture that someone wants to copy out of it.
 struct Print { slot: i32, img: image.Image, png: Vec<u8>, w: u64 = 0, h: u64 = 0, path: str = "" }
+
+/// The buttons that ask "really?" first.
+@derive(Copy, Eq)
+pub enum Sure { Nothing, Remove, First }
 
 /// How a look for a newer version ended, for someone who asked.
 @derive(Copy, Eq)
@@ -182,8 +186,8 @@ struct App {
     note: str = ""
     corner: u64 = 0
     tab: u64 = 0
-    /// Delete was pressed once. The second press does it.
-    sure: bool = false
+    /// What was pressed once and does it at the second press.
+    sure: Sure = Sure.Nothing
     /// The living cell in the options: its picture on the graphics card, its pixels, how long it has
     /// lived, and when it was last painted.
     portrait: ui.ImageId = ui.ImageId.none()
@@ -505,12 +509,13 @@ fn window(mut a: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>,
             a.next_look = std.sys.Clock.now() + (if a.hurried() { 0 } else { 60_000_000_000 })
             a.login = Cell.login(-1) == 1
             Cell.drags(if a.prefs.drag { 1 } else { 0 })
-            if a.usual { a.offer = Cell.offer(if a.prefs.menu { 1 } else { 0 }) }
             a.refold()
             for f in a.handed.clone() { a.feed(f.clone()) }
             a.take(a.book.cur)
             ready = true
             say("ready", 0)
+            // Last, so that catching screenshots never waits for it.
+            if a.usual { a.offer = Cell.offer(if a.prefs.menu { 1 } else { 0 }) }
         }
         // Before anything can start a meal, so that the first one is already in the right corner.
         if a.body.step == .Rest && a.corner != a.prefs.corner { a.corner = a.prefs.corner; a.body.settle(home_in(a.corner)); Cell.place(a.corner.to_i32()) }
@@ -1226,7 +1231,7 @@ fn App.on(mut a: App, move msg: Msg) needs { std.sys.Clock, Cell } {
     if msg is .Leave || msg is .Stamp { a.end_mark(msg is .Stamp); return }
     if msg is .Tick || msg is .Look { if msg is .Look { a.look_now = true }; return }
     let sure = a.sure
-    a.sure = false
+    a.sure = .Nothing
     match move msg {
         .Tick | .Pick(_) | .Pen(_, _) | .Unmark | .Leave | .Stamp => return
         .Look => { a.look_now = true; return }
@@ -1247,7 +1252,8 @@ fn App.on(mut a: App, move msg: Msg) needs { std.sys.Clock, Cell } {
         .Quality(n) => { a.book.list[c].quality = n }
         .Fit(n) => { a.book.list[c].fit = n }
         .Add => { if a.book.list.len() < MAX_RECIPES { a.book.list.push(Recipe {}); a.book.cur = a.book.list.len() - 1 } }
-        .Remove => { if !sure { a.sure = true; return }; if a.book.list.len() > 1 { try { let _ = a.book.list.remove(c)? } catch { _ => () }; a.book.cur = 0 } }
+        .First => { if sure != .First { a.sure = .First; return }; a.book = Book.first() }
+        .Remove => { if sure != .Remove { a.sure = .Remove; return }; if a.book.list.len() > 1 { try { let _ = a.book.list.remove(c)? } catch { _ => () }; a.book.cur = 0 } }
     }
     a.changed = true
 }

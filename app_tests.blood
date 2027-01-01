@@ -490,3 +490,13 @@ test "the line in the right-click menu is a choice that survives a restart" {
     // Ubuntu's Files looks for this line by itself, see linux/files_menu.c.
     assert(Prefs { menu: false }.save().contains("\nmenu 0\n"))
 }
+
+test "the first four blood types can be told from a changed list" {
+    let b = Book.first()
+    assert(b.is_first())
+    b.cur = 2
+    assert(b.is_first() && Book.load(b.save()).is_first())
+    b.list[1].quality = 65
+    assert(!b.is_first())
+    assert(!Book.load("0\nwebp 1 100 80 0").is_first())
+}

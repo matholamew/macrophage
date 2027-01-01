@@ -346,7 +346,8 @@ if ($dpi -gt 96) {
     $s = $dpi / 96
     [IO.File]::WriteAllText((Join-Path $prefs "choices.txt"), "auto 1`ndrag 1`ntrash 0`nbeside 0`ncorner 1`nlinger 30`ncopy 1`nskip 0`n")
     $app = Start-Process $exe -PassThru -RedirectStandardError "$out\err3.txt"; $null = $app.Handle
-    $null = Wait-For 20 { Cell }; $null = Wait-For 20 { -not (Cell).Shown }
+    # A picture that is there before it looks at the folder is left alone.
+    $null = Wait-For 20 { (Get-Content -Raw "$out\err3.txt" -ErrorAction SilentlyContinue) -match "ready" }; $null = Wait-For 20 { -not (Cell).Shown }
     Picture (Join-Path $shots "Screenshot 2026-12-30 222324.png")
     $null = Wait-For 15 { Get-ChildItem $results -Filter "*222324.webp" }; Start-Sleep 8
     function Large($x, $up) { $r = (Cell).At; return @([int]($r.L + $x * $s), [int]($r.B - $up * $s)) }

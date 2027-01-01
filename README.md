@@ -104,7 +104,8 @@ In the menu bar or tray icon, with Control+Option+M (Ctrl+Alt+M on Windows and L
 
 - **catch**: whether to catch new screenshots, whether to skip small ones, whether to come out for a drag, and whether to be in the right-click menu
 - **convert**: up to four blood types, each a saved set of choices: format (same, WebP, JPG, PNG), colors, JPG quality,
-  width (a percentage, a number of pixels, or Retina to normal size) and a limit for the size of the file
+  width (a percentage, a number of pixels, or Retina to normal size) and a limit for the size of the file. "bring back the first four"
+  replaces your list with the one macrophage came with; it is there once yours differs
 - **save**: whether each result is copied, what it says about a photo, whether a marked-up picture replaces the first result, which folder it goes in, its name, with `{name}`, `{date}` and `{time}`, and
   whether to keep the original (the usual setting) or move it to the Trash once the result is saved
 - **app**: which corner, how long a result stays, opening at login, and updates

@@ -314,7 +314,7 @@ priv fn tab(mut v: ui.View<Msg>, key: str, text: str, on: bool, move msg: Msg) {
 /// What the app calls a saved set of choices.
 priv const KIND: str = "blood type"
 
-priv fn converting(b: Book, sure: bool, mut v: ui.View<Msg>) {
+priv fn converting(b: Book, sure: Sure, mut v: ui.View<Msg>) {
     let r = b.list[b.cur]
     // Long names go two to a line.
     let all: f32 = 0.0
@@ -327,7 +327,7 @@ priv fn converting(b: Book, sure: bool, mut v: ui.View<Msg>) {
                 small(mut v, "help", "how every picture you drop or take comes out.")
             }
             if b.list.len() < MAX_RECIPES { choice(mut v, "add", "+ new", false, .Add) }
-            if b.list.len() > 1 { choice(mut v, "del", if sure { "really delete?" } else { "delete" }, sure, .Remove) }
+            if b.list.len() > 1 { choice(mut v, "del", if sure == .Remove { "really delete?" } else { "delete" }, sure == .Remove, .Remove) }
         }
         for from in 0..(b.list.len() + each - 1) / each {
             v.row("row$from", ui.Box { gap: 6.0 }) { mut v =>
@@ -335,6 +335,8 @@ priv fn converting(b: Book, sure: bool, mut v: ui.View<Msg>) {
             }
         }
     }
+    // Only when it would change something. It takes away the ones someone made, so it asks.
+    if !b.is_first() { choice(mut v, "first", if sure == .First { "really replace ${if b.list.len() == 1 { "it" } else { "these ${b.list.len()}" }}?" } else { "bring back the first four" }, sure == .First, .First) }
     rule(mut v, "r")
     setting(mut v, "form", "format", match r.form { .Same => "stays the kind of file it was. heic becomes jpg.", .Webp => "smallest files. nearly every app and site opens them.", .Jpg => "opens anywhere. text gets a little soft.", .Png => "opens anywhere and stays sharp." }) { mut v =>
         choice(mut v, "same", "don't change", r.form == .Same, .Shape(.Same))

@@ -19,6 +19,14 @@ pub fn Book.first() -> Book {
     Book { list: [Recipe { form: .Webp }, Recipe { form: .Same }, Recipe { form: .Jpg }, Recipe { form: .Png, shrink: 0, size: 50 }], cur: 0 }
 }
 
+/// Whether the list is the one that everybody starts with. Which one is in use does not matter.
+pub fn Book.is_first(b: Book) -> bool {
+    let f = Book.first()
+    if b.list.len() != f.list.len() { return false }
+    for i in 0..f.list.len() { if b.list[i] != f.list[i] { return false } }
+    true
+}
+
 pub fn Form.word(f: Form) -> str {
     match f { .Same => "same", .Webp => "webp", .Jpg => "jpg", .Png => "png" }
 }

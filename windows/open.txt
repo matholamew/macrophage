@@ -11,3 +11,6 @@ You only need to do this once.
 
 After that it lives near the clock, perhaps behind the ^ arrow.
 Take a screenshot to see it work.
+
+Or hold Shift, right-click a picture and choose "Shrink with macrophage".
+Without Shift, Windows 11 hides it under "Show more options".

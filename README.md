@@ -32,14 +32,7 @@ names it.
 **From the right-click menu.** Right-click one or more pictures and pick "Shrink with macrophage". They are treated like
 pictures you drag in, and macrophage starts if it was not running.
 
-- **Mac:** in Finder, under Services. macOS keeps that list: System Settings, Keyboard, Keyboard Shortcuts, Services.
-- **Windows 10:** in the menu itself. **Windows 11:** under "Show more options". Windows only lets signed
-  apps into the short menu.
-- **Ubuntu:** in the menu of Files. A macrophage that was installed before 0.1.9 and updated itself shows it under "Scripts"
-  until you install the newer package and log in again.
-
-On Windows and Ubuntu you can turn it off under "catch" in the settings. Do that before you delete macrophage on Windows,
-or the line stays in the menu.
+Where the line is, and what it takes to see it, differs: [see below](#the-right-click-menu).
 
 **Mark up** hides what others should not see, before you paste it. Drag over it to blur or cover it, draw an arrow, or
 crop. Click a mark to take it away. "copy" (or Enter) saves the marked picture beside the first one, with "covered",
@@ -97,6 +90,24 @@ time. You only need to allow it once, and only do that for a copy from this repo
 `macrophage-ubuntu.deb`, for Ubuntu 24.04 or later on an Intel or AMD computer. There is no warning to get past.
 
     sudo apt install ./macrophage-ubuntu.deb
+
+Log out and back in once, and "Shrink with macrophage" is in the right-click menu of Files.
+
+### The right-click menu
+
+macrophage adds "Shrink with macrophage" by itself, the first time it runs. It is for pictures only.
+
+- **Mac:** right-click a picture in Finder, then **Services**, **Shrink with macrophage**. To do without the menu, give it
+  keys of its own: **System Settings**, **Keyboard**, **Keyboard Shortcuts**, **Services**. Unticking it there hides it.
+- **Windows 11:** hold **Shift** while you right-click a picture, or right-click and choose **Show more options**. Windows
+  only lets signed apps into the short menu.
+- **Windows 10:** right-click a picture. The line is in the menu itself.
+- **Ubuntu:** right-click a picture in Files. The line is in the menu itself, once you have installed the package and logged
+  in again. If you had macrophage before 0.1.9 and it updated itself, the line is under **Scripts**. Install
+  the newest `macrophage-ubuntu.deb` over it once, as above, to move it. Your settings stay.
+
+On Windows and Ubuntu you can turn it off under "catch" in the settings. Do that before you delete macrophage on Windows,
+or the line stays in the menu.
 
 ## Settings
 

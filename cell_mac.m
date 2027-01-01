@@ -262,7 +262,8 @@ int32_t mg_offer(int32_t on) {
             pluginkit(@[@"-e", @"use", @"-i", kFinder]);
             there = [pluginkit(@[@"-m", @"-i", kFinder]) hasPrefix:@"+"];
         }
-        if (on) [notes setObject:this forKey:@"finder"];
+        // Only once it worked: macOS may refuse a copy that was just downloaded, and take the next version.
+        if (there) [notes setObject:this forKey:@"finder"];
         dispatch_async(dispatch_get_main_queue(), ^{ post(there ? @"offer 1" : @"offer 0"); });
     });
     return on ? 1 : 0;

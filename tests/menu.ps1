@@ -3,6 +3,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+Add-Type -Name Dpi -Namespace Mg -MemberDefinition '[DllImport("user32")] public static extern bool SetProcessDPIAware();'; [Mg.Dpi]::SetProcessDPIAware() | Out-Null
 $out = Join-Path (Get-Location) "build\test"; New-Item -ItemType Directory -Force $out | Out-Null
 $script:bad = 0
 function Check($what, $ok, $more = "") { if ($ok) { "ok    $what  $more" } else { "FAIL  $what  $more"; $script:bad++ } }
@@ -30,14 +31,20 @@ Check "pictures offer it" (Offered "pick one.png")
 Check "other files do not" (-not (Offered "words.txt"))
 Start-Sleep 9
 
-# By hand: Explorer's own menu, with the keys that open the full one.
-Start-Process explorer.exe "/select,`"$mine\pick one.png`""
-$null = Wait-For 15 { $shell.Windows() | Where-Object { $_.Document.Folder.Self.Path -eq $mine } }
-Start-Sleep 3
-[Windows.Forms.SendKeys]::SendWait("+{F10}"); Start-Sleep 2; Shoot "90-menu"
+# By hand: Explorer's own menu. Windows 11 has a short one first, and this line is behind "Show more options".
+Start-Process explorer.exe "`"$mine`""
+function Window { $shell.Windows() | Where-Object { $_.Document.Folder.Self.Path -eq $mine } | Select-Object -First 1 }
+$null = Wait-For 15 { Window }
+Start-Sleep 2; (Window).Document.SelectItem((Item "pick one.png"), 29); Start-Sleep 1
+[Windows.Forms.SendKeys]::SendWait("+{F10}"); Start-Sleep 2; Shoot "89-short-menu"
 $desk = [Windows.Automation.AutomationElement]::RootElement
 $is = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::MenuItem)
-$lines = @($desk.FindAll([Windows.Automation.TreeScope]::Descendants, $is) | Where-Object { $_.Current.Name -like "*macrophage*" })
+function Lines($like) { @($desk.FindAll([Windows.Automation.TreeScope]::Descendants, $is) | Where-Object { $_.Current.Name -like $like }) }
+$more = Lines "Show more options*"
+if ($more.Count) { $more[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2 }
+Shoot "90-menu"
+$lines = Lines "*macrophage*"
+if (-not $lines.Count) { "      in the menus: " + ((Lines "*" | ForEach-Object { $_.Current.Name }) -join ", ") }
 Check "the line is in the menu on the screen" ($lines.Count -gt 0) (($lines | ForEach-Object { $_.Current.Name }) -join ", ")
 if ($lines.Count) { $lines[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
 $null = Wait-For 4 { Done "pick one*" }; Shoot "91-going-in"
@@ -62,10 +69,10 @@ Check "the originals are kept" (@(Get-ChildItem $mine -Filter *.png).Count -eq 5
 # Switched off in the settings.
 Stop-App
 $choices = Join-Path $env:APPDATA "Macrophage\choices.txt"
-$had = Get-Content $choices -ErrorAction SilentlyContinue
-"menu 0" | Set-Content -Encoding ascii $choices
+$had = Get-Content -Raw $choices -ErrorAction SilentlyContinue
+[IO.File]::WriteAllText($choices, "menu 0`n")
 $app = Start-Process $exe -PassThru
 Check "switched off, it leaves the menu" ((Wait-For 20 { -not (Test-Path $root) }) -and -not (Offered "pick one.png"))
 Stop-App
-if ($had) { $had | Set-Content -Encoding ascii $choices } else { Remove-Item $choices }
+if ($had) { [IO.File]::WriteAllText($choices, $had) } else { Remove-Item $choices }
 if ($script:bad) { "$($script:bad) failed"; exit 1 }

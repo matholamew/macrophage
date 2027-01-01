@@ -33,7 +33,7 @@ names it.
 pictures you drag in, and macrophage starts if it was not running.
 
 - **Mac:** in Finder, under Services. macOS keeps that list: System Settings, Keyboard, Keyboard Shortcuts, Services.
-- **Windows 10:** in the menu itself. **Windows 11:** under "Show more options", or press Shift+F10. Windows only lets signed
+- **Windows 10:** in the menu itself. **Windows 11:** under "Show more options". Windows only lets signed
   apps into the short menu.
 - **Ubuntu:** in the menu of Files. A macrophage that was installed before 0.1.9 and updated itself shows it under "Scripts"
   until you install the newer package and log in again.

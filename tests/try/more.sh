@@ -20,7 +20,7 @@ int main(int c, char **v) { @autoreleasepool { if (!strcmp(v[1], "down")) { CGEv
 M
 clang -framework Cocoa $t/k.m -o $t/k
 sudo sysadminctl -addUser tester -password letmein7 -admin 2>&1 | tail -2
-killall Finder; sleep 3; cp -R "$1" "$app"; xattr -r -w com.apple.quarantine "0081;$(printf %x $(date +%s));Safari;11111111-2222-3333-4444-555555555555" "$app"
+mkdir -p ~/Applications; killall Finder; sleep 3; cp -R "$1" "$app"; xattr -r -w com.apple.quarantine "0081;$(printf %x $(date +%s));Safari;11111111-2222-3333-4444-555555555555" "$app"
 open "$app" & sleep 6; shoot MOREC; screencapture -x $t/w.png; $t/h click $t/w.png Done; sleep 1
 open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"; sleep 6
 osascript -e 'tell application "System Settings" to set bounds of front window to {200,60,920,740}'; for i in 1 2 3 4 5; do $t/k down 700 500; sleep 1; done; shoot MORED
